@@ -26,6 +26,14 @@ FMetalComputeShader::FMetalComputeShader(FMetalDevice& Device, const FRHICreateS
 {
 	FMetalCodeHeader Header;
 	Init(CreateShaderDesc, Header, InLibrary);
+#if PLATFORM_MAC && PLATFORM_MAC_X86
+	// Preserve the existing conservative result for old or non-MSC shaders.
+	if (EnumHasAnyFlags(Header.Bindings.Flags, EMetalBindingsFlags::UseMetalShaderConverter) &&
+		EnumHasAnyFlags(Header.Bindings.Flags, EMetalBindingsFlags::NoDerivativeOps))
+	{
+		SetNoDerivativeOps(true);
+	}
+#endif
 
 #if METAL_RHI_RAYTRACING
 	RayTracingBindings = Header.RayTracing;

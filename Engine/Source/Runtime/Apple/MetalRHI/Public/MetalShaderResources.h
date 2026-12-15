@@ -98,6 +98,10 @@ enum class EMetalBindingsFlags : uint8
 {
 	PixelDiscard = 1 << 0,
 	UseMetalShaderConverter = 1 << 1,
+#if PLATFORM_MAC && PLATFORM_MAC_X86
+	// Existing serialized flags byte; no layout or archive version change.
+	NoDerivativeOps = 1 << 2,
+#endif
 };
 
 static constexpr IRStaticSamplerDescriptor MakeStaticSampler(const IRFilter Filter, const IRTextureAddressMode WrapMode, const uint32 Register, const uint32 Space)
@@ -397,6 +401,9 @@ struct FMetalBindlessShaderInfo
 	uint32 CRC = 0;
 	uint32 SourceLen = 0;
 	bool bUsesDualSourceBlending = false;
+#if PLATFORM_MAC && PLATFORM_MAC_X86
+	bool bHasNoDerivativeOps = false;
+#endif
 
 	TArray<IRRootParameter1> GlobalRootParams;
 	TArray<IRRootParameter1> UnsortedLocalRootParams;

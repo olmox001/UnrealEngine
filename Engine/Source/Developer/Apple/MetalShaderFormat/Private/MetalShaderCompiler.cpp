@@ -516,6 +516,12 @@ void BuildMetalShaderOutput(
 		
 	#endif
 		EnumAddFlags(Header.Bindings.Flags, EMetalBindingsFlags::UseMetalShaderConverter);
+#if PLATFORM_MAC && PLATFORM_MAC_X86
+		if (Frequency == SF_Compute && Params.ShaderInfo && Params.ShaderInfo->bHasNoDerivativeOps)
+		{
+			EnumAddFlags(Header.Bindings.Flags, EMetalBindingsFlags::NoDerivativeOps);
+		}
+#endif
 				
 		// Only needed for VS Input (to generate the stage-in function used to convert inputs).
         if (Frequency == SF_Vertex)

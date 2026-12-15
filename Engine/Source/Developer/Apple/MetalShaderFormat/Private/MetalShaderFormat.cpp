@@ -495,6 +495,20 @@ public:
             && IsBindlessFullyEnabled(FShaderPlatformConfig::GetBindlessConfiguration((EShaderPlatform)Input.Target.Platform)))
         {
             Input.Environment.SetDefine(TEXT("METAL_LEGACY_BUFFER_ATOMIC64"), 1);
+#if PLATFORM_MAC && PLATFORM_MAC_X86
+            // The TSR trial must remain excluded even if an arm64 host is
+            // rebuilt from source with the same experimental project profile.
+            if (Input.Target.GetFrequency() == SF_Compute)
+            {
+                Input.Environment.SetDefine(TEXT("METAL_MAC2_TSR_REGISTER_PATH"), 1);
+            }
+            // Serialize the opt-in into each job instead of re-querying the
+            // platform profile before a local worker has initialized it.
+            if (Input.Target.GetFrequency() == SF_Compute && Input.Environment.CompilerFlags.Contains(CFLAG_CheckForDerivativeOps))
+            {
+                Input.Environment.SetCompileArgument(TEXT("METAL_MAC2_CHECK_DERIVATIVES"), true);
+            }
+#endif
         }
 
 		if (bUseMetalShaderConverter)

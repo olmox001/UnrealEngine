@@ -1726,6 +1726,15 @@ class FMicropolyRasterizeCS : public FNaniteMaterialShader
 		}
 
 		OutEnvironment.CompilerFlags.Add(CFLAG_CheckForDerivativeOps);
+#if PLATFORM_MAC && PLATFORM_MAC_X86
+		// Record the existing Metal backend switch in the material map key as well.
+		// Otherwise a cached pre-derivative raster can silently force hardware-only bins.
+		if (SupportsLegacyMetalNaniteBufferAtomics(Parameters.Platform)
+			&& IsBindlessFullyEnabled(FShaderPlatformConfig::GetBindlessConfiguration(Parameters.Platform)))
+		{
+			OutEnvironment.SetCompileArgument(TEXT("METAL_MAC2_CHECK_DERIVATIVES"), true);
+		}
+#endif
 
 		FVirtualShadowMapArray::SetShaderDefines(OutEnvironment);
 	}

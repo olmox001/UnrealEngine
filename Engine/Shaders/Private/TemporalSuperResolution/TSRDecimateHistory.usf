@@ -13,7 +13,12 @@
 
 #define CONFIG_KERNEL 0
 
+// Keep the Epic register path only for the opt-in legacy Mac2 converter.
+#if METAL_SM5_PROFILE && COMPILER_METAL_SHADER_CONVERTER && METAL_LEGACY_BUFFER_ATOMIC64 && METAL_MAC2_TSR_REGISTER_PATH
+#define CONFIG_MANUAL_LDS_SPILL 0
+#else
 #define CONFIG_MANUAL_LDS_SPILL 1
+#endif
 
 /** Whether to compile the moire reprojection. */
 #define CONFIG_MOIRE_REPROJECTION (DIM_MOIRE_REPROJECTION)

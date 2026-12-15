@@ -939,6 +939,17 @@ void BinShadingQuad(uint2 Coord, uint ThreadIndex)
 #endif // OPTIMIZE_WRITE_MASK
 }
 
+#if SHADING_BIN_SCATTER && BINNING_TECHNIQUE == 0 && !VARIABLE_SHADING_RATE && !OPTIMIZE_WRITE_MASK && METAL_SM5_PROFILE && COMPILER_METAL_SHADER_CONVERTER && METAL_LEGACY_BUFFER_ATOMIC64 && METAL_MAC2_TSR_REGISTER_PATH
+// On opt-in Intel Mac2, cross-wave group allocation can duplicate or lose coordinates.
+// Run the original single-wave binning twice, preserving the 8x8 quad dispatch tile.
+[numthreads(32, 1, 1)]
+void ShadingBinBuildCS(uint ThreadIndex : SV_GroupIndex, uint2 GroupId : SV_GroupID)
+{
+	const uint2 Coord = GroupId.xy * SHADING_BIN_TILE_SIZE;
+	BinShadingQuad<true>(Coord + ZOrder2D(ThreadIndex, 3), ThreadIndex);
+	BinShadingQuad<true>(Coord + ZOrder2D(ThreadIndex + 32u, 3), ThreadIndex + 32u);
+}
+#else
 [numthreads(SHADING_BIN_TILE_THREADS, 1, 1)]
 void ShadingBinBuildCS(uint ThreadIndex : SV_GroupIndex, uint2 GroupId : SV_GroupID)
 {
@@ -953,6 +964,8 @@ void ShadingBinBuildCS(uint ThreadIndex : SV_GroupIndex, uint2 GroupId : SV_Grou
 	else
 		BinShadingQuad<false>(Coord, ThreadIndex);
 }
+
+#endif
 
 #elif SHADING_BIN_RESERVE
 

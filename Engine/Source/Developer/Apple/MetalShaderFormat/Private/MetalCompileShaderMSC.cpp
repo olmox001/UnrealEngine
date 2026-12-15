@@ -37,6 +37,11 @@ THIRD_PARTY_INCLUDES_END
 #endif
 	#include "d3d12shader.h"
 	#include "dxc/dxcapi.h"
+#if PLATFORM_MAC && PLATFORM_MAC_X86
+THIRD_PARTY_INCLUDES_START
+	#include "dxc/DXIL/DxilConstants.h"
+THIRD_PARTY_INCLUDES_END
+#endif
 #if PLATFORM_WINDOWS
 	#include <dxc/Support/dxcapi.use.h>
 #include "Windows/HideWindowsPlatformTypes.h"
@@ -771,6 +776,33 @@ static bool ReflectDXILAndBuildDescriptorRanges(const TArray<uint32>& DXILReflec
 	DxcBuffer ReflBuffer = {0};
 	ReflBuffer.Ptr = DXILReflection.GetData();
 	ReflBuffer.Size = DXILReflection.Num() * sizeof(uint32_t);
+
+#if PLATFORM_MAC && PLATFORM_MAC_X86
+	// Match Epic's D3DShaderCompilerDXC derivative test on the DXIL that
+	// enters MSC. A missing/unknown private part must stay conservative.
+	if (Input.Target.GetFrequency() == SF_Compute &&
+		Input.Environment.CompilerFlags.Contains(CFLAG_CheckForDerivativeOps) &&
+		Input.Environment.GetCompileArgument(TEXT("METAL_MAC2_CHECK_DERIVATIVES"), false))
+	{
+		struct FUE5CustomData
+		{
+			uint32 FourCC;
+			uint64 Data;
+		};
+		void* Part = nullptr;
+		uint32 PartSize = 0;
+		if (SUCCEEDED(Utils->GetDxilContainerPart(&ReflBuffer, DXC_PART_PRIVATE_DATA, &Part, &PartSize)) &&
+			Part && PartSize == sizeof(FUE5CustomData))
+		{
+			FUE5CustomData Info{};
+			FMemory::Memcpy(&Info, Part, sizeof(Info));
+			if (Info.FourCC == DXC_PART_FEATURE_INFO)
+			{
+				ShaderInfo.bHasNoDerivativeOps = (Info.Data & hlsl::DXIL::OptFeatureInfo_UsesDerivatives) == 0;
+			}
+		}
+	}
+#endif
 	
 	// Stolen from D3DShaderCompilerDXC (do we really need this for Metal?)
 	uint32 ShaderRequiresFlags = 0;
