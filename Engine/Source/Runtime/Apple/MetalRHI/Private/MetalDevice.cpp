@@ -200,8 +200,12 @@ FMetalDevice* FMetalDevice::CreateDevice()
 		FMessageDialog::Open(EAppMsgType::Ok, UnsupportedMetal); 
 		FPlatformMisc::RequestExit(true, TEXT("FMetalDynamicRHI::FMetalDynamicRHI.UnsupportedMetal"));
 	}
-	// Ensure the GPU support is at least a M1
-	else if(!Device->supportsFamily(MTL::GPUFamilyApple7))
+	// Retain the Apple GPU requirement except on Intel Macs with Mac2 GPUs.
+	else if (!Device->supportsFamily(MTL::GPUFamilyApple7)
+#if PLATFORM_MAC_X86
+		&& !Device->supportsFamily(MTL::GPUFamilyMac2)
+#endif
+	)
 	{
 		static const FText UnsupportedIntelMac = NSLOCTEXT("MetalRHI", "UnsupportedIntelMac", "Rendering support for Intel based Mac has been removed in this version of the engine.");
 		UE_LOGF(LogMetal, Log, "%ls", *UnsupportedIntelMac.ToString());
@@ -329,7 +333,10 @@ void FMetalDevice::PostInit()
 	InitializeMetalPipelineCache(*this);
 
 #if METAL_RHI_RAYTRACING
-	InitializeRayTracing();
+	if (SupportsFeature(EMetalFeaturesRayTracing))
+	{
+		InitializeRayTracing();
+	}
 #endif
 #if PLATFORM_SUPPORTS_BINDLESS_RENDERING
 	BindlessDescriptorManager = new FMetalBindlessDescriptorManager(*this);
@@ -343,7 +350,12 @@ void FMetalDevice::PostInit()
 void FMetalDevice::EnumerateFeatureSupport()
 {
 	FString DeviceName(Device->name()->cString(NS::UTF8StringEncoding));
-	
+#if PLATFORM_MAC_X86
+	const bool bLegacyMac2 = Device->supportsFamily(MTL::GPUFamilyMac2);
+#else
+	constexpr bool bLegacyMac2 = false;
+#endif
+
 	if (!GForceNoMetalFence && FParse::Param(FCommandLine::Get(),TEXT("metalfence")))
 	{
 		Features |= EMetalFeaturesFences;
@@ -354,28 +366,48 @@ void FMetalDevice::EnumerateFeatureSupport()
 		&& FParse::Param(FCommandLine::Get(),TEXT("metalheap")))
 #endif
 	{
-		Features |= EMetalFeaturesHeaps;
+		// Mac2 supports private placement heaps, not shared placement heaps.
+		// Enable the existing allocator only for qualified private resources.
+		if (!bLegacyMac2 || FParse::Param(FCommandLine::Get(), TEXT("metalprivateheaps")))
+		{
+			Features |= EMetalFeaturesHeaps;
+		}
 	}
-	
-	if(Device->supportsFamily(MTL::GPUFamilyApple3))
+
+	if (bLegacyMac2 || Device->supportsFamily(MTL::GPUFamilyApple3))
 	{
 		Features |= EMetalFeaturesCountingQueries | EMetalFeaturesBaseVertexInstance | EMetalFeaturesIndirectBuffer | EMetalFeaturesMSAADepthResolve | EMetalFeaturesMSAAStoreAndResolve;
 	}
 	
 #if PLATFORM_MAC // on iOS we use emulate_cube_array with SPIRV
-	if( Device->supportsFamily(MTL::GPUFamilyApple4))
+	if (bLegacyMac2 || Device->supportsFamily(MTL::GPUFamilyApple4))
 	{
 		Features |= EMetalFeaturesCubemapArrays;
 	}
 #endif // PLATFORM_MAC
 	
-	if(Device->supportsFamily(MTL::GPUFamilyApple5))
+	if (bLegacyMac2 || Device->supportsFamily(MTL::GPUFamilyApple5))
 	{
 		Features |= EMetalFeaturesLayeredRendering;
 	}
 	
+#if PLATFORM_MAC_X86
+	// Record native capabilities separately from the qualified UE feature set.
+	// Compute RT on Mac2 does not imply render-stage RT or full UE RT support.
+	UE_LOGF(LogMetal, Display, "Metal RT native capabilities: compute=%d render=%d functionPointers=%d",
+		int32(Device->supportsRaytracing()), int32(Device->supportsRaytracingFromRender()), int32(Device->supportsFunctionPointers()));
+#endif
+
+	// Mac2 compute RT is qualified separately from render-stage RT.
+	// Opt in only with the converter, native compute RT and function pointers.
+	// The shader platform must independently opt into inline RT only.
+	const bool bLegacyInlineRT = bLegacyMac2
+		&& FParse::Param(FCommandLine::Get(), TEXT("metalinlineRT"))
+		&& Device->supportsFamily(MTL::GPUFamilyMetal3)
+		&& Device->supportsFunctionPointers()
+		&& Device->argumentBuffersSupport() == MTL::ArgumentBuffersTier2;
 	// Check the device supports RT and for iPhones hardware RT specifically
-	if(Device->supportsRaytracing() 
+	if ((!bLegacyMac2 || bLegacyInlineRT) && Device->supportsRaytracing()
 #if PLATFORM_IOS
 	   && Device->supportsFamily(MTL::GPUFamilyApple9)
 #endif

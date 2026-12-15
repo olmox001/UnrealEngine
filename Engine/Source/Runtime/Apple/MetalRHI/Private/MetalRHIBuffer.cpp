@@ -76,7 +76,14 @@ static EMetalBufferUsage GetMetalBufferUsage(EBufferUsageFlags InUsage)
 
 bool FMetalRHIBuffer::UsePrivateMemory() const
 {
-	if(EnumHasAnyFlags(GetUsage(), BUF_KeepCPUAccessible) && FMetalCommandQueue::IsUMASystem())
+	// KeepCPUAccessible is required by the persistent CPU descriptor table.
+	// Discrete Mac GPUs support shared standalone buffers even though they
+	// cannot allocate shared placement heaps.
+	if(EnumHasAnyFlags(GetUsage(), BUF_KeepCPUAccessible)
+#if !PLATFORM_MAC_X86
+		&& FMetalCommandQueue::IsUMASystem()
+#endif
+		)
 	{
 		return false;
 	}

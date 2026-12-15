@@ -1743,6 +1743,7 @@ TDoubleLinkedList<FMetalResourceHeap::MemoryBlock>::TIterator FMetalResourceHeap
 
 		MTLHeapPtr BlockHeap = NS::TransferPtr(Device.GetDevice()->newHeap(HeapDesc));
 		HeapDesc->release();
+		checkf(BlockHeap, TEXT("Metal placement heap allocation failed (size=%llu, storage=%u)"), NewBlockSize, uint32(StorageMode));
 
 		MemoryBlock NewBlock;
 		NewBlock.Heap = BlockHeap;
@@ -1766,13 +1767,18 @@ TDoubleLinkedList<FMetalResourceHeap::MemoryBlock>::TIterator FMetalResourceHeap
 
 FMetalBufferPtr FMetalResourceHeap::CreateBuffer(uint32 Size, uint32 Alignment, EBufferUsageFlags Flags, MTL::ResourceOptions Options, bool bForceUnique)
 {
-	static bool bSupportsHeaps = Device.SupportsFeature(EMetalFeaturesHeaps);
+	const MTL::StorageMode RequestedStorage = MTL::StorageMode((Options & MTL::ResourceStorageModeMask) >> MTL::ResourceStorageModeShift);
+	const bool bSupportsHeaps = Device.SupportsFeature(EMetalFeaturesHeaps)
+#if PLATFORM_MAC_X86
+		&& RequestedStorage == MTL::StorageModePrivate
+#endif
+		;
 	if (bSupportsHeaps)
 	{
 		MTL::SizeAndAlign BufferSizeAndAlign = Device.GetDevice()->heapBufferSizeAndAlign(Size, Options);
 		Alignment = FMath::Max((uint32)BufferSizeAndAlign.align, Alignment);
 
-		uint32 BlockSize = Align(Size, Alignment);
+		uint32 BlockSize = Align(FMath::Max(Size, uint32(BufferSizeAndAlign.size)), Alignment);
 		auto BlockIt = FindOrAllocateBlock(BlockSize, Alignment, Options);
 		MemoryBlock& Block = *BlockIt;
 
@@ -2022,7 +2028,11 @@ MTLTexturePtr FMetalResourceHeap::CreateTexture(MTL::TextureDescriptor* Desc, FM
 	LLM_SCOPE_METAL(ELLMTagMetal::Textures);
 	LLM_PLATFORM_SCOPE_METAL(ELLMTagMetal::Textures);
 
-	static bool bSupportsHeaps = Device.SupportsFeature(EMetalFeaturesHeaps);
+	const bool bSupportsHeaps = Device.SupportsFeature(EMetalFeaturesHeaps)
+#if PLATFORM_MAC_X86
+		&& Desc->storageMode() == MTL::StorageModePrivate
+#endif
+		;
 	if (bSupportsHeaps)
 	{
 		MTL::SizeAndAlign SizeAndAlign = Device.GetDevice()->heapTextureSizeAndAlign(Desc);
@@ -2108,8 +2118,16 @@ FMetalAccelerationStructure* FMetalResourceHeap::CreateAccelerationStructure(uin
 	LLM_SCOPE_METAL(ELLMTagMetal::AccelerationStructures);
 	LLM_PLATFORM_SCOPE_METAL(ELLMTagMetal::AccelerationStructures);
 
-	static bool bSupportsHeaps = Device.SupportsFeature(EMetalFeaturesHeaps);
-	check(bSupportsHeaps);
+	const bool bSupportsHeaps = Device.SupportsFeature(EMetalFeaturesHeaps);
+	if (!bSupportsHeaps)
+	{
+		// Native acceleration structures do not require placement heaps.
+		// ReleaseAccelerationStructure already handles resources absent from
+		// AllocationHandlesLUT, so preserve the existing deferred lifetime.
+		MTLAccelerationStructurePtr DirectAS = NS::TransferPtr(Device.GetDevice()->newAccelerationStructure(Size));
+		check(DirectAS);
+		return new FMetalAccelerationStructure(DirectAS, Size);
+	}
 	
 	MTLAccelerationStructurePtr AccelerationStructure;
 	

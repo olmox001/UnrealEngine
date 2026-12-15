@@ -259,8 +259,8 @@ private:
 #endif
 
 #if METAL_RHI_RAYTRACING
-	FMetalRayTracingCompactionRequestHandler* RayTracingCompactionRequestHandler;
-	FMetalRayTracingPipelineCache* RayTracingPipelineCache;
+	FMetalRayTracingCompactionRequestHandler* RayTracingCompactionRequestHandler = nullptr;
+	FMetalRayTracingPipelineCache* RayTracingPipelineCache = nullptr;
 	
 	void InitializeRayTracing();
 	void CleanUpRayTracing();
