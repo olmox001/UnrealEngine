@@ -1,5 +1,41 @@
 # Intel Metal compatibility qualification
 
+## Branch scope
+
+Unofficial Intel Mac port for UE 5.9, based on `release`. AMD64 refers to
+the CPU instruction set. The test GPU is specifically the AMD Radeon Pro
+5500M, Metal GPU family Mac2, using `METAL_SM5`. Apple Silicon is not the
+target of this port. There is no new driver or alternative renderer.
+
+### What the changes cover
+
+- Keep Epic's shader converter and preserve the conservative path when
+  derivative metadata is missing. The opt-in compute path passes the
+  derivative result to Metal and includes the switch in the material key.
+- Use the register path for TSR and two single-wave half-tiles for the
+  affected Nanite quad scatter permutation. The dispatch tile stays 8x8.
+- Keep the separate legacy buffer-atomic capability. This is not native
+  image atomic support and does not turn SM5 into SM6.
+
+### Qualification boundary
+
+On the target Radeon, derivative probes exercised both outcomes. Readback
+of the scatter workload found no duplicate or missing coordinates in the
+tested frames, including edges. A VSM versus classic-shadow control was
+also tested. These are focused checks, not certification of the renderer.
+ARM64 exclusions were checked in source and in the signed binaries, not by
+running an Apple Silicon machine.
+
+Full-scene Nanite versus reduced fallback still differs. The Triangles
+visualizer has a known crash; avoid it. Full VSM coverage, broad plugin
+testing, inline hardware RT, Path Tracer and Shipping visual validation
+remain open. The separate Groom qualification project, assets, diagnostic
+plugin and temporary test profile are not part of this branch. Do not
+enable platform capabilities globally or run destructive test fixtures
+against production content.
+
+The earlier qualification notes below are retained as historical context.
+
 Experimental, opt-in Radeon Pro 5500M / Mac2 path. Not an Epic-supported configuration.
 Run the native GPU probes with UE_ENGINE_DIR pointing to an installed matching
 engine; run-probes.sh checks actual GPU readbacks. The 64-bit image atomic is

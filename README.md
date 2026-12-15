@@ -8,6 +8,13 @@ Welcome to the Unreal Engine source code!
 > [!IMPORTANT]
 > UE 5.9 introduced a new EULA that will govern this and subsequent releases. Depending on how you use Unreal Engine, you may be obligated to pay Epic either royalty payments, or seat subscription fees, or a combination. Please review the [EULA here](https://www.unrealengine.com/eula), or in [LICENSE.txt](LICENSE.txt) in the root of this repository, and make sure you understand how it applies to you. By downloading or using UE 5.9 or later, or by otherwise indicating your acceptance of the EULA, you are agreeing to be bound by its terms. If you do not or cannot agree to the terms of the EULA, please do not download or use Unreal Engine 5.9 or later. 
 
+> [!NOTE]
+> **This branch is an unofficial Unreal Engine 5.9 port for Intel Macs (x86_64 / AMD64).**
+> The target tested here is a Radeon Pro 5500M using Metal SM5. It is not an
+> Epic-supported configuration or a general promise of support for AMD GPUs.
+> See the [tested paths and known limits](Engine/Build/BatchFiles/Mac/IntelMetalQualification/README.md#branch-scope)
+> before using it. The default release branch is not changed by this port.
+
 With the code in this repository, you can build the Unreal Editor for Windows, Mac, and Linux; compile Unreal Engine games for a variety of target platforms, including desktop, consoles, mobile, and embedded devices; and build tools like Unreal Lightmass and Unreal Frontend. Modify the code in any way you can imagine, and share your changes with others as the EULA allows!
 
 We have a vast amount of [official documentation](https://docs.unrealengine.com) available for the engine. If you're looking for the answer to something, you may want to start in one of these places:
