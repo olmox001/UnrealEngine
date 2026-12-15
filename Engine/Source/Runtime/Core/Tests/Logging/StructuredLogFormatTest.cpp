@@ -12,6 +12,7 @@
 #include "Misc/Timespan.h"
 #include "Misc/StringBuilder.h"
 #include "Serialization/CompactBinaryWriter.h"
+#include "Misc/ScopeExit.h"
 #include "Tests/TestHarnessAdapter.h"
 
 #define LOCTEXT_NAMESPACE "StructuredLogFormatTest"
@@ -21,6 +22,14 @@ namespace UE
 
 TEST_CASE_NAMED(FStructuredLogFormatTest, "Core::Logging::StructuredLogFormat", "[Core][SmokeFilter]")
 {
+	// These assertions compare invariant English fixture strings. Keep the
+	// caller's language/locale intact, including when a REQUIRE exits early.
+	FInternationalization& I18N = FInternationalization::Get();
+	FInternationalization::FCultureStateSnapshot OriginalCultureState;
+	I18N.BackupCultureState(OriginalCultureState);
+	ON_SCOPE_EXIT { I18N.RestoreCultureState(OriginalCultureState); };
+	I18N.SetCurrentCulture(TEXT("en"));
+
 	const uint8 Binary[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
 	const FIoHash ObjectAttachment = FIoHash::HashBuffer(MakeMemoryView(ANSITEXTVIEW("ObjectAttachment")));
 	const FIoHash BinaryAttachment = FIoHash::HashBuffer(MakeMemoryView(ANSITEXTVIEW("BinaryAttachment")));
