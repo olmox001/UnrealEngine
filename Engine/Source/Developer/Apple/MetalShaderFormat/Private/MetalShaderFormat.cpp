@@ -23,6 +23,7 @@
 #include "FileUtilities/ZipArchiveWriter.h"
 #include "MetalShaderCompiler.h"
 #include "DataDrivenShaderPlatformInfo.h"
+#include "MetalLegacyNanitePlatform.h"
 #include "ShaderPlatformConfig.h"
 #include "RHIStrings.h"
 #include "Containers/ArrayView.h"
@@ -120,7 +121,14 @@ public:
 
 		// Read bindless configuration directly from config using the shader format name
 		// TODO: Replace this in 5.9+ to enable for all platforms
-		if (ShaderPlatform == SP_METAL_SM6)
+        const bool bLegacyMetal = SupportsLegacyMetalNaniteBufferAtomics(ShaderPlatform)
+            && IsBindlessFullyEnabled(FShaderPlatformConfig::GetBindlessConfiguration(ShaderPlatform));
+        if (bLegacyMetal)
+        {
+            // Distinct shader cache key for the experimental alternate ABI.
+            Result = HashCombine(Result, GetTypeHash(uint32(0x4C4D4101)));
+        }
+        if (ShaderPlatform == SP_METAL_SM6 || bLegacyMetal)
 		{
 			Result = HashCombine(Result, GetTypeHash(IR_VERSION_MAJOR));
 			Result = HashCombine(Result, GetTypeHash(IR_VERSION_MINOR));
@@ -482,6 +490,13 @@ public:
 		const bool bUseMetalShaderConverter = FDataDrivenShaderPlatformInfo::GetSupportsBindless((EShaderPlatform)Input.Target.Platform)
 												&& FShaderPlatformConfig::GetBindlessConfiguration((EShaderPlatform)Input.Target.Platform) != ERHIBindlessConfiguration::Disabled;
 		
+        if (bUseMetalShaderConverter
+            && SupportsLegacyMetalNaniteBufferAtomics((EShaderPlatform)Input.Target.Platform)
+            && IsBindlessFullyEnabled(FShaderPlatformConfig::GetBindlessConfiguration((EShaderPlatform)Input.Target.Platform)))
+        {
+            Input.Environment.SetDefine(TEXT("METAL_LEGACY_BUFFER_ATOMIC64"), 1);
+        }
+
 		if (bUseMetalShaderConverter)
 		{
 			Input.Environment.SetDefine(TEXT("PLATFORM_SUPPORTS_STATIC_SAMPLERS"), 1);

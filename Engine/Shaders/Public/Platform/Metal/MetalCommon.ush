@@ -103,9 +103,11 @@ SamplerState MetalStaticTrilinearClampedSampler   : register(s5, space1000);
 	#define GetSamplerFromHeap(Type, Index) SamplerDescriptorHeap[Index]
 #endif
 
-#if METAL_SM6_PROFILE == 1	
+#if METAL_SM6_PROFILE == 1 || METAL_LEGACY_BUFFER_ATOMIC64
     #define COMPILER_SUPPORTS_ULONG_TYPES 1
-    #define COMPILER_SUPPORTS_UINT64_IMAGE_ATOMICS 1
+    #if METAL_SM6_PROFILE == 1 && !METAL_LEGACY_BUFFER_ATOMIC64
+        #define COMPILER_SUPPORTS_UINT64_IMAGE_ATOMICS 1
+    #endif
 
     #if COMPILER_SUPPORTS_ULONG_TYPES
         #define UlongType uint64_t

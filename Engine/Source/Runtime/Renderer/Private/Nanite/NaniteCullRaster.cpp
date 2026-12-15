@@ -4,6 +4,8 @@
 #include "NaniteCullRaster.h"
 #include "CoreMinimal.h"
 #include "DataDrivenShaderPlatformInfo.h"
+#include "MetalLegacyNanitePlatform.h"
+#include "ShaderPlatformConfig.h"
 #include "NaniteVisualizationData.h"
 #include "NaniteDefinitions.h"
 #include "NaniteSceneProxy.h"
@@ -833,7 +835,9 @@ class FInstanceCull_CS : public FNaniteGlobalShader
 		FPermutationDomain PermutationVector(Parameters.PermutationId);
 
 		// Only some platforms support native 64-bit atomics.
-		if (!FDataDrivenShaderPlatformInfo::GetSupportsUInt64ImageAtomics(Parameters.Platform))
+		if (!FDataDrivenShaderPlatformInfo::GetSupportsUInt64ImageAtomics(Parameters.Platform)
+            && !(SupportsLegacyMetalNaniteBufferAtomics(Parameters.Platform)
+                && IsBindlessFullyEnabled(FShaderPlatformConfig::GetBindlessConfiguration(Parameters.Platform))))
 		{
 			return false;
 		}
@@ -1525,7 +1529,9 @@ class FMicropolyRasterizeCS : public FNaniteMaterialShader
 		FPermutationDomain PermutationVector(Parameters.PermutationId);
 		
 		// Only some platforms support native 64-bit atomics.
-		if (!FDataDrivenShaderPlatformInfo::GetSupportsUInt64ImageAtomics(Parameters.Platform))
+		if (!FDataDrivenShaderPlatformInfo::GetSupportsUInt64ImageAtomics(Parameters.Platform)
+            && !(SupportsLegacyMetalNaniteBufferAtomics(Parameters.Platform)
+                && IsBindlessFullyEnabled(FShaderPlatformConfig::GetBindlessConfiguration(Parameters.Platform))))
 		{
 			return false;
 		}
@@ -1819,7 +1825,9 @@ class FHWRasterizeVS : public FNaniteMaterialShader
 		}
 		
 		// Only some platforms support native 64-bit atomics.
-		if (!FDataDrivenShaderPlatformInfo::GetSupportsUInt64ImageAtomics(Parameters.Platform))
+		if (!FDataDrivenShaderPlatformInfo::GetSupportsUInt64ImageAtomics(Parameters.Platform)
+            && !(SupportsLegacyMetalNaniteBufferAtomics(Parameters.Platform)
+                && IsBindlessFullyEnabled(FShaderPlatformConfig::GetBindlessConfiguration(Parameters.Platform))))
 		{
 			return false;
 		}
@@ -1975,7 +1983,9 @@ class FHWRasterizeMS : public FNaniteMaterialShader
 		FPermutationDomain PermutationVector(Parameters.PermutationId);
 
 		// Only some platforms support native 64-bit atomics.
-		if (!FDataDrivenShaderPlatformInfo::GetSupportsUInt64ImageAtomics(Parameters.Platform))
+		if (!FDataDrivenShaderPlatformInfo::GetSupportsUInt64ImageAtomics(Parameters.Platform)
+            && !(SupportsLegacyMetalNaniteBufferAtomics(Parameters.Platform)
+                && IsBindlessFullyEnabled(FShaderPlatformConfig::GetBindlessConfiguration(Parameters.Platform))))
 		{
 			return false;
 		}
@@ -2150,7 +2160,9 @@ public:
 		FPermutationDomain PermutationVector(Parameters.PermutationId);
 
 		// Only some platforms support native 64-bit atomics.
-		if (!FDataDrivenShaderPlatformInfo::GetSupportsUInt64ImageAtomics(Parameters.Platform))
+		if (!FDataDrivenShaderPlatformInfo::GetSupportsUInt64ImageAtomics(Parameters.Platform)
+            && !(SupportsLegacyMetalNaniteBufferAtomics(Parameters.Platform)
+                && IsBindlessFullyEnabled(FShaderPlatformConfig::GetBindlessConfiguration(Parameters.Platform))))
 		{
 			return false;
 		}
@@ -6590,7 +6602,10 @@ void AddClearVisBufferPass(
 		return;
 	}
 
-	const int32 FastClearMode = CVarNaniteFastVisBufferClear.GetValueOnRenderThread();
+	const bool bLegacyMetal = SupportsLegacyMetalNaniteBufferAtomics(SharedContext.ShaderPlatform);
+    const int32 RequestedClearMode = CVarNaniteFastVisBufferClear.GetValueOnRenderThread();
+    // Linear aliases cannot use hardware render-target metadata clears.
+    const int32 FastClearMode = bLegacyMetal && RequestedClearMode == 3 ? 1 : RequestedClearMode;
 	const bool bUseFastClear = FastClearMode != 0 && (RectMinMaxBufferSRV == nullptr && NumRects == 0 && ExternalDepthBuffer == nullptr);
 
 	FRDGTextureRef MetadataClearTarget = (RasterContext.RasterMode == EOutputBufferMode::DepthOnly) ? RasterContext.DepthBuffer : RasterContext.VisBuffer64;
@@ -6693,6 +6708,7 @@ FRasterContext InitRasterContext(
 	if (CVarNaniteComputeRasterization.GetValueOnRenderThread() != 0)
 	{
 		bAsyncCompute = bAsyncCompute
+            && !SupportsLegacyMetalNaniteBufferAtomics(SharedContext.ShaderPlatform)
 			&& GSupportsEfficientAsyncCompute
 			&& (CVarNaniteEnableAsyncRasterization.GetValueOnRenderThread() != 0) 
 			&& EnumHasAnyFlags(GRHIMultiPipelineMergeableAccessMask, ERHIAccess::UAVMask)
@@ -6708,8 +6724,9 @@ FRasterContext InitRasterContext(
 
 	RasterContext.RasterMode = InitParams.RasterMode;
 
-	const bool bRenderTargetableClear = CVarNaniteFastVisBufferClear.GetValueOnRenderThread() == 3;
-	const EPixelFormat PixelFormat64 = (bRenderTargetableClear || !GPixelFormats[PF_R64_UINT].Supported) ? PF_R32G32_UINT : PF_R64_UINT;
+	const bool bLegacyMetal = SupportsLegacyMetalNaniteBufferAtomics(SharedContext.ShaderPlatform);
+    const bool bRenderTargetableClear = !bLegacyMetal && CVarNaniteFastVisBufferClear.GetValueOnRenderThread() == 3;
+    const EPixelFormat PixelFormat64 = (bLegacyMetal || bRenderTargetableClear || !GPixelFormats[PF_R64_UINT].Supported) ? PF_R32G32_UINT : PF_R64_UINT;
 
 	const ETextureCreateFlags DepthBufferFlags = TexCreate_ShaderResource | TexCreate_UAV | TexCreate_AtomicCompatible | (bRenderTargetableClear ? TexCreate_RenderTargetable : TexCreate_None);
 	const FClearValueBinding DepthBufferClearBinding = bRenderTargetableClear ? FClearValueBinding(NaniteRasterClearColor) : FClearValueBinding::None;

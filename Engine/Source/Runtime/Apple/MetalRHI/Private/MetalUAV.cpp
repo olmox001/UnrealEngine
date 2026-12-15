@@ -506,6 +506,20 @@ void FMetalUnorderedAccessView::UpdateView(FMetalRHICommandContext* Context, con
         // We can use the source texture directly if the view's format / mip count etc matches.
         if (bUseSourceTexture)
 		{
+#if PLATFORM_MAC_X86
+            const bool bLegacyAtomic64Buffer = bIsBindless && Texture->BackingBuffer
+                && Info.Format == PF_R32G32_UINT
+                && EnumHasAllFlags(Texture->GetDesc().Flags, ETextureCreateFlags::Atomic64Compatible);
+            if (bLegacyAtomic64Buffer)
+            {
+                const uint64 ByteCount = Texture->Texture->bufferBytesPerRow() * Texture->Texture->height();
+                check(ByteCount <= Texture->BackingBuffer->GetLength());
+                check(Texture->Texture->bufferOffset() == Texture->BackingBuffer->GetOffset());
+                InitAsTextureBufferBacked(Texture->Texture, Texture->BackingBuffer, 0,
+                    uint32(ByteCount), Info.Format, false);
+            }
+            else
+#endif
             // If we are using texture atomics then we need to bind them as buffers because Metal lacks texture atomics
             if(bBufferBacked && Texture->Texture->buffer())
             {

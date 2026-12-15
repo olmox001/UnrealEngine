@@ -6,6 +6,8 @@
 #include "PipelineStateCache.h"
 #include "MetalRHIContext.h"
 #include "UpdateDescriptorHandle.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 #if PLATFORM_SUPPORTS_BINDLESS_RENDERING
 
@@ -60,6 +62,23 @@ static IRDescriptorTableEntry CreateDescriptor(const FMetalResourceViewBase::FBu
 static IRDescriptorTableEntry CreateDescriptor(const FMetalResourceViewBase::FTextureBufferBacked& View)
 {
 	IRDescriptorTableEntry DescriptorData{};
+#if PLATFORM_MAC_X86
+	// One descriptor carries both a structured-buffer address and the
+	// RG32 texture view. The qualified shader can use either interpretation.
+	if (!View.bIsBuffer && View.Format == PF_R32G32_UINT
+		&& View.Texture->textureType() == MTL::TextureType2D
+		&& FParse::Param(FCommandLine::Get(), TEXT("metalbufferatomics64")))
+	{
+		IRBufferView AliasView{};
+		AliasView.buffer = View.Buffer->GetMTLBuffer();
+		AliasView.bufferOffset = View.Buffer->GetOffset() + View.Offset;
+		AliasView.bufferSize = View.Size;
+		AliasView.typedBuffer = false;
+		IRDescriptorTableSetBufferView(&DescriptorData, &AliasView);
+		DescriptorData.textureViewID = View.Texture->gpuResourceID()._impl;
+		return DescriptorData;
+	}
+#endif
 	
 	IRBufferView BufferView;
 	BufferView.buffer = View.Buffer->GetMTLBuffer();
@@ -134,6 +153,9 @@ void FMetalDescriptorHeap::Init(FRHICommandListBase& RHICmdList, int32 HeapSize)
 		.DetermineInitialState();
 
 	ResourceHeap = new FMetalRHIBuffer(RHICmdList, Device, CreateDesc, nullptr);
+	checkf(ResourceHeap->GetCurrentBuffer()->GetMTLBuffer()->storageMode() != MTL::StorageModePrivate
+		&& ResourceHeap->GetCurrentBuffer()->GetMTLBuffer()->contents(),
+		TEXT("Metal descriptor heap requires CPU-visible buffer storage"));
 	
 	Manager = new FRHIHeapDescriptorAllocator(TypeMask, HeapSize / sizeof(IRDescriptorTableEntry), {});
 }
