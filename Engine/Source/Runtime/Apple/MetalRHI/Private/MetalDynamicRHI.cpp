@@ -8,6 +8,7 @@
 #include "MetalDynamicRHI.h"
 #include "Apple/ScopeAutoreleasePool.h"
 #include "MetalRHIPrivate.h"
+#include "MetalLegacyNativeFetch.h"
 #include "MetalRHIRenderQuery.h"
 #include "MetalRHIStagingBuffer.h"
 #include "MetalShaderTypes.h"
@@ -50,7 +51,7 @@ FGraphicsPipelineStateRHIRef FMetalDynamicRHI::RHICreateGraphicsPipelineState(co
 
 #if METAL_USE_METAL_SHADER_CONVERTER
 	
-	if(IsMetalBindlessEnabled())
+	if(IsMetalBindlessEnabled() && !IsMetalNativeVertexFetchEnabled())
 	{
 		FMetalVertexShader* VertexShader = ResourceCast(Initializer.BoundShaderState.VertexShaderRHI);
 		

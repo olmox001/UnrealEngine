@@ -6,8 +6,11 @@
 #include "Containers/DynamicRHIResourceArray.h"
 #include "Containers/StaticBitArray.h"
 #include "DataDrivenShaderPlatformInfo.h"
+#include "MetalLegacyNanitePlatform.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/CoreMisc.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/DataDrivenPlatformInfoRegistry.h" // IWYU pragma: keep
 #include "PackedNormal.h"
 #include "PipelineStateCache.h"
@@ -23,6 +26,8 @@
 #include "Animation/MeshDeformerProvider.h"
 #include "Interfaces/ITargetPlatform.h"
 #include "ShaderPlatformConfig.h"
+#include "RHIShaderPlatformConfig.h"
+#include "RHIStrings.h"
 #include <atomic>
 
 #if WITH_EDITORONLY_DATA
@@ -1463,6 +1468,35 @@ RENDERCORE_API bool PlatformSupportsVelocityRendering(const FStaticShaderPlatfor
 	return true;
 }
 
+// InitPreRHIResources can ask about Nanite before RenderCore initializes
+// FShaderPlatformConfig. Use the same startup inputs as the Metal RHI.
+static ERHIBindlessConfiguration GetLegacyMetalNaniteBindlessConfig(EShaderPlatform Platform)
+{
+    if (FShaderPlatformConfig::IsValid(Platform))
+    {
+        return FShaderPlatformConfig::GetBindlessConfiguration(Platform);
+    }
+    if (!FDataDrivenShaderPlatformInfo::GetSupportsBindless(Platform))
+    {
+        return ERHIBindlessConfiguration::Disabled;
+    }
+#if WITH_EDITOR
+    if (TOptional<ERHIBindlessConfiguration> Forced = RHIGetForcedBindlessConfiguration())
+    {
+        return Forced.GetValue();
+    }
+#endif
+    ERHIBindlessConfiguration Config = ERHIBindlessConfiguration::Disabled;
+    if (GConfig)
+    {
+        if (const FConfigValue* Value = UE::RHIShaderPlatformConfig::GetConfigValueForShaderPlatform(GConfig, Platform, TEXTVIEW("BindlessConfiguration")))
+        {
+            GetBindlessConfigurationFromString(Value->GetValue(), Config);
+        }
+    }
+    return Config;
+}
+
 bool DoesPlatformSupportNanite(EShaderPlatform Platform, bool bCheckForProjectSetting)
 {
 	// Nanite allowed for this project
@@ -1480,14 +1514,30 @@ bool DoesPlatformSupportNanite(EShaderPlatform Platform, bool bCheckForProjectSe
 	// Nanite specific check
 	const bool bSupportNanite = FDataDrivenShaderPlatformInfo::GetSupportsNanite(Platform);
 
-	const bool bFullCheck = bValidPlatform && bSupportNanite;
-	return bFullCheck;
+    const bool bLegacyMetal = bValidPlatform && SupportsLegacyMetalNaniteBufferAtomics(Platform);
+    const bool bFullCheck = bValidPlatform && bSupportNanite
+        && (!bLegacyMetal || IsBindlessFullyEnabled(GetLegacyMetalNaniteBindlessConfig(Platform)));
+    return bFullCheck;
 }
 
 bool NaniteAtomicsSupported()
 {
 	// Are 64bit image atomics supported by the GPU/Driver/OS/API?
 	bool bAtomicsSupported = GRHISupportsAtomicUInt64;
+#if PLATFORM_MAC_X86
+    if (!bAtomicsSupported
+        && GMaxRHIShaderPlatform == SP_METAL_SM5
+        && SupportsLegacyMetalNaniteBufferAtomics(GMaxRHIShaderPlatform)
+        && IsBindlessFullyEnabled(GetLegacyMetalNaniteBindlessConfig(GMaxRHIShaderPlatform))
+        && IsRHIDeviceAMD()
+        && GRHIAdapterName.Contains(TEXT("Radeon Pro 5500M"))
+        && FParse::Param(FCommandLine::Get(), TEXT("metalbufferatomics64")))
+    {
+        // Only Nanite can consume the alternate capability. Leave the global
+        // native image-atomic capability false for other subsystems.
+        bAtomicsSupported = true;
+    }
+#endif
 
 #if PLATFORM_WINDOWS
 	const ERHIInterfaceType RHIInterface = RHIGetInterfaceType();

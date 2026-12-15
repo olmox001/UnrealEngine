@@ -8,6 +8,7 @@
 #include "MetalVertexDeclaration.h"
 
 #include "MetalRHIPrivate.h"
+#include "MetalLegacyNativeFetch.h"
 #include "MetalHashedVertexDescriptor.h"
 #include "MetalProfiler.h"
 
@@ -137,7 +138,7 @@ void FMetalVertexDeclaration::GenerateLayout(const FVertexDeclarationElementList
 #if METAL_USE_METAL_SHADER_CONVERTER
 	typedef TArray<IRInputElementDescriptor1, TFixedAllocator<MaxVertexElementCount> > FMetalVertexElements;
 	
-	if(IsMetalBindlessEnabled())
+	if(IsMetalBindlessEnabled() && !IsMetalNativeVertexFetchEnabled())
 	{
 		BaseHash = 0;
 		uint32 StrideHash = BaseHash;
@@ -224,6 +225,9 @@ void FMetalVertexDeclaration::GenerateLayout(const FVertexDeclarationElementList
 			uint32 Stride = Element.Stride;
 			StrideHash = FCrc::MemCrc32(&Stride, sizeof(Stride), StrideHash);
 			
+            const uint8 InstanceStep = Element.bUseInstanceIndex ? 1 : 0;
+            BaseHash = FCrc::MemCrc32(&InstanceStep, sizeof(InstanceStep), BaseHash);
+
 			// Vertex & Constant buffers are set up in the same space, so add VB's from the top
 			uint32 ShaderBufferIndex = UNREAL_TO_METAL_BUFFER_INDEX(Element.StreamIndex);
 			

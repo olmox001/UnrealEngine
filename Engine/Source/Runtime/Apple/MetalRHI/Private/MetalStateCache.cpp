@@ -4,6 +4,7 @@
 #include "MetalStateCache.h"
 
 #include "MetalRHIPrivate.h"
+#include "MetalLegacyNativeFetch.h"
 #include "MetalRHIRenderQuery.h"
 #include "MetalShaderTypes.h"
 #include "MetalGraphicsPipelineState.h"
@@ -25,6 +26,18 @@
 	#define FMETALTEXTUREMASK_MAX UINT128_MAX
 #else
 	#define FMETALTEXTUREMASK_MAX UINT32_MAX
+#endif
+
+#if PLATFORM_MAC_X86 && METAL_USE_METAL_SHADER_CONVERTER
+template<typename ObjectType>
+static void ReleaseLegacyResidencySet(TSet<ObjectType*>& Objects)
+{
+    for (ObjectType* Object : Objects)
+    {
+        Object->release();
+    }
+    Objects.Reset();
+}
 #endif
 
 static MTL::TriangleFillMode TranslateFillMode(ERasterizerFillMode FillMode)
@@ -197,6 +210,12 @@ void FMetalStateCache::InternalResetStageBindings()
 	
 	for (uint32 Frequency = 0; Frequency < EMetalShaderStages::Num; Frequency++)
 	{
+#if PLATFORM_MAC_X86 && METAL_USE_METAL_SHADER_CONVERTER
+        // Discard pending residency before dropping the stage's resource owners.
+        ReleaseLegacyResidencySet(HeapsUsedByStage[Frequency]);
+        ReleaseLegacyResidencySet(ROResourcesByStage[Frequency]);
+        ReleaseLegacyResidencySet(RWResourcesByStage[Frequency]);
+#endif
 		FMetalBufferBindings& StageBufferBindings = ShaderBuffers[Frequency];
 		FMetalSamplerBindings& StageSamplerBindings = ShaderSamplers[Frequency];
 		FMetalTextureBindings& StageTextureBindings = ShaderTextures[Frequency];
@@ -1109,6 +1128,22 @@ void FMetalStateCache::SetVertexStream(uint32 const Index, FMetalBufferPtr Buffe
 	
 	if(IsMetalBindlessEnabled())
 	{
+        if (IsMetalNativeVertexFetchEnabled())
+        {
+            VertexBuffers[Index].Offset = Offset;
+            if (Bytes)
+            {
+                check(Offset <= Bytes->Len);
+                const uint32 Len = Bytes->Len - Offset;
+                check(Len > 0);
+                FMetalBufferPtr SideBuffer = IRSideUploadToBuffer((const uint8*)Bytes->Data + Offset, Len);
+                VertexBuffers[Index].Buffer = SideBuffer;
+                VertexBuffers[Index].Bytes = nullptr;
+                VertexBuffers[Index].Offset = 0;
+                VertexBuffers[Index].Length = Len;
+            }
+            return;
+        }
 		// Update GPU VA (assuming the offset has changed since last time).
 		if (Buffer || Bytes)
 		{
@@ -1492,11 +1527,27 @@ void FMetalStateCache::SetShaderBuffer(EMetalShaderStages const Frequency, FMeta
 
 void FMetalStateCache::CacheHeapResidency(MTL::Heap* InHeap, EMetalShaderStages const Frequency)
 {
+#if PLATFORM_MAC_X86
+    check(InHeap);
+    bool bAlreadyHeld = false;
+    HeapsUsedByStage[Frequency].Add(InHeap, &bAlreadyHeld);
+    if (!bAlreadyHeld)
+    {
+        InHeap->retain();
+    }
+#else
 	HeapsUsedByStage[Frequency].Add(InHeap);
+#endif
 }
 
 void FMetalStateCache::CacheOrSkipResourceResidencyUpdate(MTL::Resource* InResource, EMetalShaderStages const Frequency, bool bReadOnly, bool bForceUseResource)
 {
+    check(InResource);
+#if PLATFORM_MAC_X86
+    // Keep individual resource objects alive, not just their backing heaps.
+    // The heap allocation path is unchanged; residency is explicit on Mac2.
+    bForceUseResource = true;
+#endif
 	bool bAlreadyInSet = false;
 	if (!bForceUseResource && bReadOnly && InResource->heap())
 	{
@@ -1509,6 +1560,9 @@ void FMetalStateCache::CacheOrSkipResourceResidencyUpdate(MTL::Resource* InResou
 		if (!StageResources.Contains(InResource))
 		{
 			StageResources.Add(InResource);
+#if PLATFORM_MAC_X86
+            InResource->retain();
+#endif
 		}
 	}
 }
@@ -1951,9 +2005,16 @@ void FMetalStateCache::FlushUsedResources(FMetalCommandEncoder* Encoder)
 	{
 		Encoder->UseResources(RWResourcesByStage[Frequency].Array(), MTL::ResourceUsage(MTL::ResourceUsageRead | MTL::ResourceUsageWrite), RenderStage);
 	}
+#if PLATFORM_MAC_X86
+    // UseResources/UseHeaps transfer ownership to the active command buffer.
+    ReleaseLegacyResidencySet(HeapsUsedByStage[Frequency]);
+    ReleaseLegacyResidencySet(ROResourcesByStage[Frequency]);
+    ReleaseLegacyResidencySet(RWResourcesByStage[Frequency]);
+#else
 	HeapsUsedByStage[Frequency].Reset();
 	ROResourcesByStage[Frequency].Reset();
 	RWResourcesByStage[Frequency].Reset();
+#endif
 }
 
 template<class ShaderType, EMetalShaderStages Frequency, MTL::FunctionType FunctionType>
@@ -1985,6 +2046,12 @@ void FMetalStateCache::IRBindResourcesToEncoder(ShaderType Shader, FMetalCommand
 
 void FMetalStateCache::IRMapVertexBuffers(MTL::RenderCommandEncoder* Encoder, bool bBindForMeshShaders)
 {
+    if (IsMetalNativeVertexFetchEnabled() && !bBindForMeshShaders)
+    {
+        // The native streams are already committed through FMetalCommandEncoder,
+        // with its resource lifetime, offset and fence handling intact.
+        return;
+    }
 #if PLATFORM_SUPPORTS_MESH_SHADERS
     if (bBindForMeshShaders)
     {
@@ -2038,6 +2105,31 @@ void FMetalStateCache::CommitRenderResources(FMetalCommandEncoder* Raster)
 #endif
 			{
 				IRBindResourcesToEncoder<FMetalVertexShader*, EMetalShaderStages::Vertex, MTL::FunctionTypeVertex>(GraphicsPSO->VertexShader, Raster);
+                if (IsMetalNativeVertexFetchEnabled())
+                {
+                    // MSC reserves slots 0..6. Use the existing encoder, not
+                    // raw Metal bindings, to preserve fences for GPU-written streams.
+                    static_assert(MaxMetalStreams - MaxVertexElementCount >= 7);
+                    for (uint32 Index = 0; Index < MaxVertexElementCount; ++Index)
+                    {
+                        const auto& Binding = VertexBuffers[Index];
+                        const uint32 Slot = UNREAL_TO_METAL_BUFFER_INDEX(Index);
+                        if (Binding.Buffer)
+                        {
+                            check(Binding.Offset <= Binding.Buffer->GetLength());
+                            const NS::UInteger Length = FMath::Min<NS::UInteger>(Binding.Length,
+                                Binding.Buffer->GetLength() - Binding.Offset);
+                            Raster->SetShaderBuffer(MTL::FunctionTypeVertex, Binding.Buffer,
+                                Binding.Offset, Length, Slot, MTL::ResourceUsageRead);
+                        }
+                        else
+                        {
+                            // Clear the encoder's cached state and the actual native slot.
+                            Raster->SetShaderData(MTL::FunctionTypeVertex, nullptr, 0, Slot);
+                            Raster->GetRenderCommandEncoder()->setVertexBuffer(nullptr, 0, Slot);
+                        }
+                    }
+                }
 			}
 		}
 #endif
@@ -2525,7 +2617,7 @@ void FMetalStateCache::SetRenderPipelineState(FMetalCommandEncoder& CommandEncod
 #if METAL_USE_METAL_SHADER_CONVERTER
 		FMetalBindlessDescriptorManager* BindlessDescriptorManager = Device.GetBindlessDescriptorManager();
 		
-		if(IsMetalBindlessEnabled())
+		if(IsMetalBindlessEnabled() && !IsMetalNativeVertexFetchEnabled())
 		{
 #if PLATFORM_SUPPORTS_MESH_SHADERS
 			if (GraphicsPSO->VertexDeclaration != nullptr)

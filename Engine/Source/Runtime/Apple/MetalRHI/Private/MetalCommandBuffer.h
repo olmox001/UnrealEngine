@@ -23,9 +23,30 @@ public:
 	~FMetalCommandBuffer()
 	{
 		CommandBuffer->release();
+#if PLATFORM_MAC_X86
+        for (NS::Object* Object : HeldResidencyObjects)
+        {
+            Object->release();
+        }
+#endif
 	}
     
     FORCEINLINE MTL::CommandBuffer*& GetMTLCmdBuffer() { return CommandBuffer; }
+
+#if PLATFORM_MAC_X86
+    // Command buffers may use unretained references. Hold bindless residency
+    // objects explicitly until this work buffer is retired by MetalSubmission.
+    void HoldResidencyObject(NS::Object* Object)
+    {
+        check(Object);
+        bool bAlreadyHeld = false;
+        HeldResidencyObjects.Add(Object, &bAlreadyHeld);
+        if (!bAlreadyHeld)
+        {
+            Object->retain();
+        }
+    }
+#endif
 	
 #if WITH_RHI_BREADCRUMBS
 	void BeginBreadcrumb(FMetalBreadcrumbInstance* Instance)
@@ -116,4 +137,7 @@ public:
 	
 private:
     MTL::CommandBuffer* CommandBuffer;
+#if PLATFORM_MAC_X86
+    TSet<NS::Object*> HeldResidencyObjects;
+#endif
 };

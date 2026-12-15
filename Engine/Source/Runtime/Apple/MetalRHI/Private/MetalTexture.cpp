@@ -18,6 +18,9 @@
 #include "RHICoreStats.h"
 #include "RHICoreTextureInitializer.h"
 #include "MetalBindlessDescriptors.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "MetalLegacyNanitePlatform.h"
 #include "HAL/LowLevelMemStats.h"
 #include "ProfilingDebugging/AssetMetadataTrace.h"
 #include "RHICoreTexture.h"
@@ -583,6 +586,27 @@ FMetalSurface::FMetalSurface(FMetalDevice& MetalDevice, FMetalTextureCreateDesc 
 		{
 			bBufferBacked = bBufferBacked || bAtomicCompatible;
 		}
+#if PLATFORM_MAC_X86
+		// Opt-in: use the existing linear backing path for RG32 visibility
+		// textures. Native image atomics remain unavailable on this device.
+		const bool bLegacyAtomic64Buffer = bIsBindless
+			&& FParse::Param(FCommandLine::Get(), TEXT("metalbufferatomics64"))
+			&& Device.GetDevice()->supportsFamily(MTL::GPUFamilyMac2)
+			&& GRHIAdapterName.Contains(TEXT("Radeon Pro 5500M"))
+			&& SupportsLegacyMetalNaniteBufferAtomics(GMaxRHIShaderPlatform)
+			&& CreateDesc.Format == PF_R32G32_UINT
+			&& EnumHasAllFlags(CreateDesc.Flags, ETextureCreateFlags::Atomic64Compatible);
+		if (bLegacyAtomic64Buffer)
+		{
+			checkf(bBufferCompatibleOption && CreateDesc.Desc->textureType() == MTL::TextureType2D
+				&& !IsRenderTarget(CreateDesc.Flags), TEXT("Legacy atomic64 alias requires a single-mip non-RT 2D texture"));
+			checkf(Device.GetDevice()->minimumLinearTextureAlignmentForPixelFormat(CreateDesc.MTLFormat) == 256,
+				TEXT("Legacy atomic64 shader row pitch is qualified only for 256-byte alignment"));
+			bLegacyAtomic64Alias = true;
+			bBufferBacked = true;
+			NewCreateDesc.Desc->setUsage(MTL::TextureUsage(ConvertDescToUsage(CreateDesc) & ~MTL::TextureUsageShaderAtomic));
+		}
+#endif
 		bBufferBacked = bBufferCompatibleOption && bBufferBacked;
 		
         const bool bTextureArrayWithAtomics = !bIsBindless && NewCreateDesc.Desc->textureType() == MTL::TextureType2DArray && bAtomicCompatible;
@@ -957,12 +981,17 @@ void FMetalSurface::UpdateSurfaceAndDestroySourceBuffer(FMetalRHICommandContext*
 		TArray<uint8> Data;
 		uint8* ExpandedMem = (uint8*) SourceBuffer->contents();
 		check(ExpandedMem);
-		Data.Append(ExpandedMem, BytesPerImage);
-		uint32 SrcStride = FMath::Max<uint32>(GetDesc().Extent.X >> MipIndex, 1);
+		const uint32 SrcStride = FMath::Max<uint32>(GetDesc().Extent.X >> MipIndex, 1);
+		const uint32 MipHeight = FMath::Max<uint32>(GetDesc().Extent.Y >> MipIndex, 1);
+		const uint32 MipDepth = FMath::Max<uint32>(GetDesc().Depth >> MipIndex, 1);
+		const uint64 LogicalBytes = uint64(SrcStride) * MipHeight * MipDepth;
+		check(LogicalBytes <= SourceBuffer->length() / 4);
+		check(LogicalBytes <= MAX_int32);
+		Data.Append(ExpandedMem, int32(LogicalBytes));
 		
-		for(uint z = 0; z < FMath::Max<uint32>(GetDesc().Depth >> MipIndex, 1); z++)
+		for(uint z = 0; z < MipDepth; z++)
 		{
-			uint32_t DepthOffset = z * (GetDesc().Extent.X * GetDesc().Extent.Y);
+			const uint64 DepthOffset = uint64(z) * SrcStride * MipHeight;
 			for(uint y = 0; y < FMath::Max<uint32>(GetDesc().Extent.Y >> MipIndex, 1); y++)
 			{
 				uint8* RowDest = ExpandedMem;
@@ -1124,6 +1153,7 @@ FRHILockTextureResult FMetalSurface::Lock(const FRHILockTextureArgs& Arguments, 
 				Data.Append(ExpandedMem, MipBytes);
 				uint32 SrcStride = Result.Stride;
 				Result.Stride = FMath::Max<uint32>(GetDesc().Extent.X >> Arguments.MipIndex, 1);
+				Result.ByteCount = MipBytes / 4;
 				for(uint y = 0; y < FMath::Max<uint32>(GetDesc().Extent.Y >> Arguments.MipIndex, 1); y++)
 				{
 					uint8* RowDest = ExpandedMem;
@@ -1140,6 +1170,18 @@ FRHILockTextureResult FMetalSurface::Lock(const FRHILockTextureArgs& Arguments, 
 		}
 		case RLM_WriteOnly:
 		{
+#if PLATFORM_MAC
+			// The caller writes logical R8 data. The backing buffer has room
+			// for RGBA8 expansion at unlock, but its physical stride must
+			// not be exposed as the logical source pitch.
+			if (GetDesc().Format == PF_G8
+				&& EnumHasAnyFlags(GetDesc().Flags, TexCreate_SRGB)
+				&& Texture->pixelFormat() == MTL::PixelFormatRGBA8Unorm_sRGB)
+			{
+				Result.Stride = FMath::Max<uint32>(GetDesc().Extent.X >> Arguments.MipIndex, 1);
+				Result.ByteCount = MipBytes / 4;
+			}
+#endif
 			break;
 		}
 		default:
@@ -1158,6 +1200,12 @@ void FMetalSurface::Unlock(const FRHILockTextureArgs& Arguments)
 
 	FRHILockTracker::FTextureLockParams Params = GRHILockTracker.Unlock(Arguments);
 	MTL::Buffer* SourceData = reinterpret_cast<MTL::Buffer*>(Params.Data);
+	if (Arguments.LockMode == RLM_ReadOnly)
+	{
+		// Readback has already completed before Lock returns.
+		FMetalDynamicRHI::Get().DeferredDelete(FMetalBufferPtr(new FMetalBuffer(SourceData, FMetalBuffer::FreePolicy::Owner)));
+		return;
+	}
 
 	const uint32 ResourceIndex = UE::RHICore::GetLockArrayIndex(GetDesc(), Arguments);
 

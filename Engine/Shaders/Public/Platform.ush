@@ -1497,7 +1497,28 @@ uint MaskedBitCount( uint2 Bits )
 }
 #endif
 
-#if COMPILER_DXC
+// The Mac2 AMD driver rejects the converter's ballot/count-bit intrinsics
+// even though lane indexing, bitwise OR, sum and prefix sum are supported.
+// Lower only these intrinsics for the explicit compatibility profile;
+// the original Nanite traversal, shading and raster algorithms are unchanged.
+#if COMPILER_METAL_SHADER_CONVERTER && METAL_LEGACY_BUFFER_ATOMIC64
+uint4 MetalLegacyWaveActiveBallot(bool Predicate)
+{
+    const uint Lane = WaveGetLaneIndex();
+    const uint Word = Lane >> 5u;
+    const uint Bit = Predicate ? (1u << (Lane & 31u)) : 0u;
+    return uint4(
+        WaveActiveBitOr(Word == 0u ? Bit : 0u),
+        WaveActiveBitOr(Word == 1u ? Bit : 0u),
+        WaveActiveBitOr(Word == 2u ? Bit : 0u),
+        WaveActiveBitOr(Word == 3u ? Bit : 0u));
+}
+#define WaveActiveBallot(Predicate) MetalLegacyWaveActiveBallot(Predicate)
+#define WaveActiveCountBits(Predicate) WaveActiveSum((Predicate) ? 1u : 0u)
+#define WavePrefixCountBits(Predicate) WavePrefixSum((Predicate) ? 1u : 0u)
+#endif
+
+#if COMPILER_DXC || (COMPILER_METAL_SHADER_CONVERTER && METAL_LEGACY_BUFFER_ATOMIC64)
 uint2 WaveBallot( bool Expr )
 {
 	return WaveActiveBallot( Expr ).xy;

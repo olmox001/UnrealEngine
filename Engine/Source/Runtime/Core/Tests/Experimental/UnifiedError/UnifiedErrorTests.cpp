@@ -9,6 +9,8 @@
 #include "Logging/StructuredLog.h"
 #include "Serialization/CompactBinary.h"
 #include "Serialization/CompactBinarySerialization.h"
+#include "Internationalization/Internationalization.h"
+#include "Misc/ScopeExit.h"
 #include "Tests/TestHarnessAdapter.h"
 
 enum class ETestErrorCodes
@@ -479,6 +481,14 @@ TEST_CASE_NAMED(FUnifiedErrorTest_CbObject, "System::Core::Experimental::Unified
 
 TEST_CASE_NAMED(FUnifiedErrorTest_CreateErrorMessage, "System::Core::Experimental::UnifiedError::CreateErrorMessage", "[Core][SmokeFilter]")
 {
+	// These assertions compare invariant English fixture strings. Keep the
+	// caller's language/locale intact, including when a REQUIRE exits early.
+	FInternationalization& I18N = FInternationalization::Get();
+	FInternationalization::FCultureStateSnapshot OriginalCultureState;
+	I18N.BackupCultureState(OriginalCultureState);
+	ON_SCOPE_EXIT { I18N.RestoreCultureState(OriginalCultureState); };
+	I18N.SetCurrentCulture(TEXT("en"));
+
 	using UE::UnifiedError::FError;
 
 	FError Empty = UE::UnifiedErrorTest::Empty();
@@ -512,6 +522,14 @@ TEST_CASE_NAMED(FUnifiedErrorTest_CreateErrorMessage, "System::Core::Experimenta
 
 TEST_CASE_NAMED(FUnifiedErrorTest_CreateErrorMessageWithContext, "System::Core::Experimental::UnifiedError::CreateErrorMessageWithContext", "[Core][SmokeFilter]")
 {
+	// These assertions compare invariant English fixture strings. Keep the
+	// caller's language/locale intact, including when a REQUIRE exits early.
+	FInternationalization& I18N = FInternationalization::Get();
+	FInternationalization::FCultureStateSnapshot OriginalCultureState;
+	I18N.BackupCultureState(OriginalCultureState);
+	ON_SCOPE_EXIT { I18N.RestoreCultureState(OriginalCultureState); };
+	I18N.SetCurrentCulture(TEXT("en"));
+
 	using UE::UnifiedError::FError;
 
 	// Without context — should not include pushed context details

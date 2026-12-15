@@ -33,7 +33,8 @@ SamplerState MetalStaticTrilinearClampedSampler   : register(s5, space1000);
 
 #endif // PLATFORM_SUPPORTS_STATIC_SAMPLERS
 
-#if METAL_SM6_PROFILE == 1
+// The opt-in Mac2 Nanite MSC profile already uses the DXIL wave intrinsics.
+#if METAL_SM6_PROFILE == 1 || METAL_LEGACY_BUFFER_ATOMIC64
     #define PLATFORM_SUPPORTS_SM6_0_WAVE_OPERATIONS 1
 #endif
 
@@ -103,9 +104,11 @@ SamplerState MetalStaticTrilinearClampedSampler   : register(s5, space1000);
 	#define GetSamplerFromHeap(Type, Index) SamplerDescriptorHeap[Index]
 #endif
 
-#if METAL_SM6_PROFILE == 1	
+#if METAL_SM6_PROFILE == 1 || METAL_LEGACY_BUFFER_ATOMIC64
     #define COMPILER_SUPPORTS_ULONG_TYPES 1
-    #define COMPILER_SUPPORTS_UINT64_IMAGE_ATOMICS 1
+    #if METAL_SM6_PROFILE == 1 && !METAL_LEGACY_BUFFER_ATOMIC64
+        #define COMPILER_SUPPORTS_UINT64_IMAGE_ATOMICS 1
+    #endif
 
     #if COMPILER_SUPPORTS_ULONG_TYPES
         #define UlongType uint64_t

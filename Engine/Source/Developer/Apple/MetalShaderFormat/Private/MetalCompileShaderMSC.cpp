@@ -1543,7 +1543,10 @@ void FMetalCompileShaderMSC::DoCompileMetalShader(
 		
 		IRCompiler* CompilerInstance = IRCompilerCreate();
 		IRCompilerSetGlobalRootSignature(CompilerInstance, RootSignature);
-		IRCompilerSetStageInGenerationMode(CompilerInstance, IRStageInCodeGenerationModeUseSeparateStageInFunction);
+		// Mac2 drivers cannot reliably link synthesized vertex stage-in functions.
+        IRCompilerSetStageInGenerationMode(CompilerInstance, Input.Target.Platform == SP_METAL_SM5
+            ? IRStageInCodeGenerationModeUseMetalVertexFetch
+            : IRStageInCodeGenerationModeUseSeparateStageInFunction);
 		IRCompilerSetCompatibilityFlags(CompilerInstance, (IRCompatibilityFlags)(IRCompatibilityFlagBoundsCheck | IRCompatibilityFlagPositionInvariance | IRCompatibilityFlagSampleNanToZero | IRCompatibilityFlagTexWriteRoundingRTZ));
 		IRCompilerSetMinimumGPUFamily(CompilerInstance, IRGPUFamilyMetal3);
 		IRCompilerSetMinimumDeploymentTarget(CompilerInstance, IROperatingSystem_macOS, "15.0.0");

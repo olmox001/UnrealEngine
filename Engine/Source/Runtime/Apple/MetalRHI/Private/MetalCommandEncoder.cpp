@@ -1548,6 +1548,16 @@ void FMetalCommandEncoder::FenceResource(MTL::Buffer* Resource, const MTL::Funct
 
 void FMetalCommandEncoder::UseHeaps(TArray<MTL::Heap*> const& Heaps, const MTL::FunctionType Function)
 {
+#if PLATFORM_MAC_X86
+    if (RenderCommandEncoder || ComputeCommandEncoder)
+    {
+        check(CommandBuffer);
+        for (MTL::Heap* Heap : Heaps)
+        {
+            CommandBuffer->HoldResidencyObject(Heap);
+        }
+    }
+#endif
 	if (RenderCommandEncoder)
 	{
 		MTL::RenderStages RenderStage = (MTL::RenderStages)0;
@@ -1582,6 +1592,13 @@ void FMetalCommandEncoder::UseHeaps(TArray<MTL::Heap*> const& Heaps, const MTL::
 
 void FMetalCommandEncoder::UseResource(MTL::Resource* Resource, MTL::ResourceUsage const Usage)
 {
+#if PLATFORM_MAC_X86
+    if (RenderCommandEncoder || ComputeCommandEncoder)
+    {
+        check(CommandBuffer);
+        CommandBuffer->HoldResidencyObject(Resource);
+    }
+#endif
 	// TODO: Rework residency caching (current one is broken)
     auto IsAlreadyResident = ResourceUsage.Find(Resource);
     if (!IsAlreadyResident)
@@ -1609,6 +1626,16 @@ void FMetalCommandEncoder::UseResource(MTL::Resource* Resource, MTL::ResourceUsa
 
 void FMetalCommandEncoder::UseResources(TArray<MTL::Resource*> const& Resources, MTL::ResourceUsage const Usage, MTL::RenderStages RenderStages)
 {
+#if PLATFORM_MAC_X86
+    if (RenderCommandEncoder || ComputeCommandEncoder)
+    {
+        check(CommandBuffer);
+        for (MTL::Resource* Resource : Resources)
+        {
+            CommandBuffer->HoldResidencyObject(Resource);
+        }
+    }
+#endif
 	if (RenderCommandEncoder)
 	{
 		checkSlow(RenderStages != 0);

@@ -3039,7 +3039,10 @@ void FMetalDevice::InitializeRayTracing()
 
 void FMetalDevice::UpdateRayTracing(FMetalRHICommandContext& Context)
 {
-	RayTracingCompactionRequestHandler->Update(Context);
+	if (RayTracingCompactionRequestHandler)
+	{
+		RayTracingCompactionRequestHandler->Update(Context);
+	}
 }
 
 void FMetalDevice::CleanUpRayTracing()

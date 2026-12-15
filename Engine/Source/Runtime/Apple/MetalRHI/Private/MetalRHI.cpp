@@ -398,17 +398,34 @@ FMetalDynamicRHI::FMetalDynamicRHI(ERHIFeatureLevel::Type RequestedFeatureLevel)
                 	
 	TArray<FMacPlatformMisc::FGPUDescriptor> const& GPUs = FPlatformMisc::GetGPUDescriptors();
 	check(GPUs.Num());
+#if PLATFORM_MAC_X86
+	const FMacPlatformMisc::FGPUDescriptor* SelectedGPU = GPUs.FindByPredicate([MTLDevice](const FMacPlatformMisc::FGPUDescriptor& Candidate)
+	{
+		return Candidate.RegistryID == MTLDevice->registryID();
+	});
+	checkf(SelectedGPU != nullptr, TEXT("Metal GPU is missing from the Mac GPU registry"));
+	FMacPlatformMisc::FGPUDescriptor const& GPUDesc = *SelectedGPU;
+#else
 	FMacPlatformMisc::FGPUDescriptor const& GPUDesc = GPUs[0];
-	
+#endif
+
 	bool bSupportsD16 = false;
 	
 	GRHIAdapterName = NSStringToFString(MTLDevice->name());
 
 	// At this point this should be valid because we checked it while creating the FMetalDevice
-	check(MTLDevice->supportsFamily(MTL::GPUFamilyApple7));
+	check(MTLDevice->supportsFamily(MTL::GPUFamilyApple7)
+#if PLATFORM_MAC_X86
+		|| MTLDevice->supportsFamily(MTL::GPUFamilyMac2)
+#endif
+	);
 	
 	bSupportsPointLights = true;
+#if PLATFORM_MAC_X86
+	GRHIVendorId = GPUDesc.GPUVendorId;
+#else
 	GRHIVendorId = (uint32)EGpuVendorId::Apple;
+#endif
 	GSupportsTimestampRenderQueries = Device->SupportsFeature(EMetalFeaturesStageCounterSampling);
 	GSupportsParallelOcclusionQueries = true;
 
@@ -1117,6 +1134,16 @@ FMetalDynamicRHI::FMetalDynamicRHI(ERHIFeatureLevel::Type RequestedFeatureLevel)
 		{
 			GRHISupportsRayTracing = RHISupportsRayTracing(GMaxRHIShaderPlatform);
 			GRHISupportsRayTracingShaders = RHISupportsRayTracingShaders(GMaxRHIShaderPlatform) && UE::RHICore::AreRayTracingShadersEnabled();
+#if PLATFORM_MAC_X86
+			if (MTLDevice->supportsFamily(MTL::GPUFamilyMac2))
+			{
+				// No ray-generation pipeline or render-stage RT on this hardware.
+				GRHISupportsRayTracingShaders = false;
+				GRHISupportsRayTracing = GRHISupportsRayTracing
+					&& GRHIGlobals.bSupportsBindless
+					&& RHISupportsInlineRayTracing(GMaxRHIShaderPlatform);
+			}
+#endif
 
 			GRHISupportsRayTracingPSOAdditions = false;
 			GRHISupportsRayTracingAMDHitToken = false;

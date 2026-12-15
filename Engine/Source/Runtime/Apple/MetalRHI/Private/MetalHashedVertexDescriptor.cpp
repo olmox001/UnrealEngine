@@ -56,6 +56,7 @@ FMetalHashedVertexDescriptor& FMetalHashedVertexDescriptor::operator=(FMetalHash
 		VertexDesc = Other.VertexDesc;
 #if METAL_USE_METAL_SHADER_CONVERTER
 		IRVertexDesc = Other.IRVertexDesc;
+		bUsesIRVertexDesc = Other.bUsesIRVertexDesc;
 #endif
 	}
 	return *this;
@@ -72,6 +73,10 @@ bool FMetalHashedVertexDescriptor::operator==(FMetalHashedVertexDescriptor const
 			bEqual = true;
 			
 #if PLATFORM_SUPPORTS_BINDLESS_RENDERING
+			if (bUsesIRVertexDesc != Other.bUsesIRVertexDesc)
+			{
+				return false;
+			}
 			if(bUsesIRVertexDesc)
 			{
 				bEqual &= (IRVertexDesc.desc_1_0.numElements == Other.IRVertexDesc.desc_1_0.numElements);

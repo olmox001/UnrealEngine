@@ -14,6 +14,7 @@
 #endif
 
 #include "MetalRHIPrivate.h"
+#include "MetalLegacyNativeFetch.h"
 #include "MetalVertexDeclaration.h"
 #include "MetalShaderTypes.h"
 #include "MetalGraphicsPipelineState.h"
@@ -649,6 +650,57 @@ static MTLVertexDescriptorPtr GetMaskedVertexDescriptor(MTLVertexDescriptorPtr I
 	return InputDesc;
 }
 
+#if METAL_USE_METAL_SHADER_CONVERTER
+// MSC assigns Metal locations independently of the HLSL ATTRIBUTE semantic index.
+static MTLVertexDescriptorPtr GetNativeMSCVertexDescriptor(MTL::Function* Function, const FMetalVertexDeclaration* Decl)
+{
+    MTLVertexDescriptorPtr Result = NS::RetainPtr(MTL::VertexDescriptor::vertexDescriptor());
+    NS::Array* Attributes = Function->vertexAttributes();
+    for (NS::UInteger I = 0; Attributes && I < Attributes->count(); ++I)
+    {
+        MTL::VertexAttribute* Reflected = Attributes->object<MTL::VertexAttribute>(I);
+        // AMD GFX10's fetch-shader compiler still requires a valid layout for
+        // reflected inactive stage-in attributes. Omitting a declared attribute
+        // can crash MTLCompilerService in CreateFetchShaderCallAndRestoreInputs.
+        const bool bActive = Reflected->active();
+        FString Semantic = NSStringToFString(Reflected->name());
+        if (!Semantic.RemoveFromStart(TEXT("attribute"), ESearchCase::IgnoreCase) || Semantic.IsEmpty())
+        {
+            UE_LOGF(LogMetal, Error, "Unsupported native MSC vertex semantic %ls", *Semantic);
+            return nullptr;
+        }
+        for (TCHAR Digit : Semantic)
+        {
+            if (!FChar::IsDigit(Digit)) return nullptr;
+        }
+        const int32 Index = FCString::Atoi(*Semantic);
+        if (Index < 0 || Index >= MaxVertexElementCount || Reflected->attributeIndex() >= MaxMetalStreams || !Decl || !Decl->Layout.VertexDesc)
+        {
+            if (!bActive) continue;
+            UE_LOGF(LogMetal, Error, "Missing native MSC vertex attribute %d", Index);
+            return nullptr;
+        }
+        MTL::VertexAttributeDescriptor* Source = Decl->Layout.VertexDesc->attributes()->object(Index);
+        if (!Source || Source->format() == MTL::VertexFormatInvalid || Source->bufferIndex() < 7 || Source->bufferIndex() >= MaxMetalStreams)
+        {
+            if (!bActive) continue;
+            UE_LOGF(LogMetal, Error, "Invalid native MSC vertex stream for attribute %d", Index);
+            return nullptr;
+        }
+        MTL::VertexAttributeDescriptor* Target = Result->attributes()->object(Reflected->attributeIndex());
+        Target->setFormat(Source->format());
+        Target->setOffset(Source->offset());
+        Target->setBufferIndex(Source->bufferIndex());
+        MTL::VertexBufferLayoutDescriptor* Layout = Decl->Layout.VertexDesc->layouts()->object(Source->bufferIndex());
+        MTL::VertexBufferLayoutDescriptor* TargetLayout = Result->layouts()->object(Source->bufferIndex());
+        TargetLayout->setStride(Layout->stride());
+        TargetLayout->setStepFunction(Layout->stepFunction());
+        TargetLayout->setStepRate(Layout->stepRate());
+    }
+    return Result;
+}
+#endif
+
 template <class TDescriptorType>
 static bool ConfigureRenderPipelineDescriptor(FMetalDevice& Device, TDescriptorType* RenderPipelineDesc,
 											  FMetalGraphicsPipelineKey const& Key,
@@ -1049,13 +1101,23 @@ static FMetalShaderPipelinePtr CreateMTLRenderPipeline(FMetalDevice& Device, boo
         
         FMetalVertexDeclaration* VertexDecl = (FMetalVertexDeclaration*)Init.BoundShaderState.VertexDeclarationRHI;
 		
-        MTLVertexDescriptorPtr MaskedVertexDesc = GetMaskedVertexDescriptor(VertexDecl->Layout.VertexDesc, VertexShader->Bindings.InOutMask);
-		
-		if(!IsMetalBindlessEnabled())
-		{
-			RenderPipelineDesc->setVertexDescriptor(MaskedVertexDesc.get());
-		}
+        MTLVertexDescriptorPtr MaskedVertexDesc;
+        if (!IsMetalBindlessEnabled())
+        {
+            MaskedVertexDesc = GetMaskedVertexDescriptor(VertexDecl->Layout.VertexDesc, VertexShader->Bindings.InOutMask);
+            RenderPipelineDesc->setVertexDescriptor(MaskedVertexDesc.get());
+        }
 #if METAL_USE_METAL_SHADER_CONVERTER
+        else if (IsMetalNativeVertexFetchEnabled())
+        {
+            MaskedVertexDesc = GetNativeMSCVertexDescriptor(vertexFunction.get(), VertexDecl);
+            if (!MaskedVertexDesc)
+            {
+                delete Pipeline;
+                return nullptr;
+            }
+            RenderPipelineDesc->setVertexDescriptor(MaskedVertexDesc.get());
+        }
 		else
 		{
 			// Create and link stagein function.
@@ -1107,8 +1169,8 @@ static FMetalShaderPipelinePtr CreateMTLRenderPipeline(FMetalDevice& Device, boo
 		UE_CLOGF((Pipeline->RenderPipelineState.get() == nullptr), LogMetal, Error, "Vertex shader: %ls", *NSStringToFString(VertexShader->GetSourceCode()));
 		UE_CLOGF((Pipeline->RenderPipelineState.get() == nullptr), LogMetal, Error, "Pixel shader: %ls", PixelShader ? *NSStringToFString(PixelShader->GetSourceCode()) : TEXT("NULL"));
 		UE_CLOGF((Pipeline->RenderPipelineState.get() == nullptr), LogMetal, Error, "Descriptor: %ls", *NSStringToFString(RenderPipelineDesc->description()));
-		UE_CLOGF((Pipeline->RenderPipelineState.get() == nullptr), LogMetal, Error, "Vertex Descriptor: %ls", *NSStringToFString(VertexDecl->Layout.VertexDesc->description()));
-		UE_CLOGF((Pipeline->RenderPipelineState.get() == nullptr), LogMetal, Error, "Masked Vertex Descriptor: %ls", *NSStringToFString(MaskedVertexDesc->description()));
+		UE_CLOGF((Pipeline->RenderPipelineState.get() == nullptr), LogMetal, Error, "Vertex Descriptor: %ls", VertexDecl && VertexDecl->Layout.VertexDesc ? *NSStringToFString(VertexDecl->Layout.VertexDesc->description()) : TEXT("NULL"));
+		UE_CLOGF((Pipeline->RenderPipelineState.get() == nullptr), LogMetal, Error, "Masked Vertex Descriptor: %ls", MaskedVertexDesc ? *NSStringToFString(MaskedVertexDesc->description()) : TEXT("NULL"));
 		UE_CLOGF((Pipeline->RenderPipelineState.get() == nullptr), LogMetal, Error, "Failed to generate a render pipeline state object:\n\n %ls\n\n", *NSStringToFString(Error->localizedDescription()));
 		
 		// We need to pass a failure up the chain, so we'll clean up here.
