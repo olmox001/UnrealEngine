@@ -20,6 +20,7 @@
 #include "MetalBindlessDescriptors.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "MetalLegacyNanitePlatform.h"
 #include "HAL/LowLevelMemStats.h"
 #include "ProfilingDebugging/AssetMetadataTrace.h"
 #include "RHICoreTexture.h"
@@ -591,6 +592,8 @@ FMetalSurface::FMetalSurface(FMetalDevice& MetalDevice, FMetalTextureCreateDesc 
 		const bool bLegacyAtomic64Buffer = bIsBindless
 			&& FParse::Param(FCommandLine::Get(), TEXT("metalbufferatomics64"))
 			&& Device.GetDevice()->supportsFamily(MTL::GPUFamilyMac2)
+			&& GRHIAdapterName.Contains(TEXT("Radeon Pro 5500M"))
+			&& SupportsLegacyMetalNaniteBufferAtomics(GMaxRHIShaderPlatform)
 			&& CreateDesc.Format == PF_R32G32_UINT
 			&& EnumHasAllFlags(CreateDesc.Flags, ETextureCreateFlags::Atomic64Compatible);
 		if (bLegacyAtomic64Buffer)
@@ -599,6 +602,7 @@ FMetalSurface::FMetalSurface(FMetalDevice& MetalDevice, FMetalTextureCreateDesc 
 				&& !IsRenderTarget(CreateDesc.Flags), TEXT("Legacy atomic64 alias requires a single-mip non-RT 2D texture"));
 			checkf(Device.GetDevice()->minimumLinearTextureAlignmentForPixelFormat(CreateDesc.MTLFormat) == 256,
 				TEXT("Legacy atomic64 shader row pitch is qualified only for 256-byte alignment"));
+			bLegacyAtomic64Alias = true;
 			bBufferBacked = true;
 			NewCreateDesc.Desc->setUsage(MTL::TextureUsage(ConvertDescToUsage(CreateDesc) & ~MTL::TextureUsageShaderAtomic));
 		}

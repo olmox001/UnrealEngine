@@ -83,10 +83,10 @@ void FMetalResourceViewBase::InitAsBufferView(FMetalBufferPtr Buffer, uint32 Off
 	bOwnsResource = false;
 }
 
-void FMetalResourceViewBase::InitAsTextureBufferBacked(MTLTexturePtr Texture, FMetalBufferPtr Buffer, uint32 Offset, uint32 Size, EPixelFormat Format, bool bIsBuffer)
+void FMetalResourceViewBase::InitAsTextureBufferBacked(MTLTexturePtr Texture, FMetalBufferPtr Buffer, uint32 Offset, uint32 Size, EPixelFormat Format, bool bIsBuffer, bool bInLegacyAtomic64Alias)
 {
     check(GetMetalType() == EMetalType::Null);
-    Storage.Emplace<FTextureBufferBacked>(Texture, Buffer, Offset, Size, Format, bIsBuffer);
+    Storage.Emplace<FTextureBufferBacked>(Texture, Buffer, Offset, Size, Format, bIsBuffer, bInLegacyAtomic64Alias);
 }
 
 #if METAL_RHI_RAYTRACING
@@ -507,7 +507,7 @@ void FMetalUnorderedAccessView::UpdateView(FMetalRHICommandContext* Context, con
         if (bUseSourceTexture)
 		{
 #if PLATFORM_MAC_X86
-            const bool bLegacyAtomic64Buffer = bIsBindless && Texture->BackingBuffer
+            const bool bLegacyAtomic64Buffer = bIsBindless && Texture->bLegacyAtomic64Alias && Texture->BackingBuffer
                 && Info.Format == PF_R32G32_UINT
                 && EnumHasAllFlags(Texture->GetDesc().Flags, ETextureCreateFlags::Atomic64Compatible);
             if (bLegacyAtomic64Buffer)
@@ -516,7 +516,7 @@ void FMetalUnorderedAccessView::UpdateView(FMetalRHICommandContext* Context, con
                 check(ByteCount <= Texture->BackingBuffer->GetLength());
                 check(Texture->Texture->bufferOffset() == Texture->BackingBuffer->GetOffset());
                 InitAsTextureBufferBacked(Texture->Texture, Texture->BackingBuffer, 0,
-                    uint32(ByteCount), Info.Format, false);
+                    uint32(ByteCount), Info.Format, false, true);
             }
             else
 #endif

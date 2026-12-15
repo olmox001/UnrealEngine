@@ -6,8 +6,6 @@
 #include "PipelineStateCache.h"
 #include "MetalRHIContext.h"
 #include "UpdateDescriptorHandle.h"
-#include "Misc/CommandLine.h"
-#include "Misc/Parse.h"
 
 #if PLATFORM_SUPPORTS_BINDLESS_RENDERING
 
@@ -65,10 +63,11 @@ static IRDescriptorTableEntry CreateDescriptor(const FMetalResourceViewBase::FTe
 #if PLATFORM_MAC_X86
 	// One descriptor carries both a structured-buffer address and the
 	// RG32 texture view. The qualified shader can use either interpretation.
-	if (!View.bIsBuffer && View.Format == PF_R32G32_UINT
-		&& View.Texture->textureType() == MTL::TextureType2D
-		&& FParse::Param(FCommandLine::Get(), TEXT("metalbufferatomics64")))
+	if (View.bLegacyAtomic64Alias)
 	{
+		check(!View.bIsBuffer && View.Format == PF_R32G32_UINT);
+		check(View.Texture->textureType() == MTL::TextureType2D);
+		check(uint64(View.Offset) + View.Size <= View.Buffer->GetLength());
 		IRBufferView AliasView{};
 		AliasView.buffer = View.Buffer->GetMTLBuffer();
 		AliasView.bufferOffset = View.Buffer->GetOffset() + View.Offset;

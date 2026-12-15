@@ -325,6 +325,7 @@ public:
 	
 	// Used for atomics
 	FMetalBufferPtr BackingBuffer;
+	bool bLegacyAtomic64Alias = false;
 	
 	// For back-buffers, the owning viewport.
 	class FMetalViewport* Viewport;
@@ -487,14 +488,16 @@ public:
 		uint32 Size;
 		EPixelFormat Format;
 		bool bIsBuffer;
+		bool bLegacyAtomic64Alias;
 		
-		FTextureBufferBacked(MTLTexturePtr Texture, FMetalBufferPtr Buffer, uint32 Offset, uint32 Size, EPixelFormat Format, bool bIsBuffer)
+		FTextureBufferBacked(MTLTexturePtr Texture, FMetalBufferPtr Buffer, uint32 Offset, uint32 Size, EPixelFormat Format, bool bIsBuffer, bool bInLegacyAtomic64Alias)
 		: Texture(Texture)
 		, Buffer(Buffer)
 		, Offset(Offset)
 		, Size(Size)
 		, Format(Format)
 		, bIsBuffer(bIsBuffer)
+		, bLegacyAtomic64Alias(bInLegacyAtomic64Alias)
 		{}
 	};
 
@@ -564,7 +567,7 @@ public:
 protected:
 	void InitAsTextureView(MTLTexturePtr);
 	void InitAsBufferView(FMetalBufferPtr Buffer, uint32 Offset, uint32 Size);
-	void InitAsTextureBufferBacked(MTLTexturePtr Texture, FMetalBufferPtr Buffer, uint32 Offset, uint32 Size, EPixelFormat Format, bool bIsBuffer);
+	void InitAsTextureBufferBacked(MTLTexturePtr Texture, FMetalBufferPtr Buffer, uint32 Offset, uint32 Size, EPixelFormat Format, bool bIsBuffer, bool bInLegacyAtomic64Alias = false);
 
 #if METAL_RHI_RAYTRACING
 	void InitAsAccelerationStructure(FMetalAccelerationStructure* AccelerationStructure);
