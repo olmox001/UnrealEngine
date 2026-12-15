@@ -16,6 +16,11 @@
 #include "Mac/MacMallocZone.h"
 #include "Apple/ApplePlatformSymbolication.h"
 #include "Mac/MacGPUDescriptor.h"
+#if PLATFORM_MAC && PLATFORM_MAC_X86 && WITH_EDITOR && !IS_PROGRAM
+THIRD_PARTY_INCLUDES_START
+#import <Metal/MTLDevice.h>
+THIRD_PARTY_INCLUDES_END
+#endif
 #include "Mac/MacPlatformCrashContext.h"
 #include "Mac/MacPlatformMiscEx.h"
 #include "GenericPlatform/GenericPlatformDriver.h"
@@ -2815,10 +2820,64 @@ void ReportHang(const TCHAR* ErrorMessage, const uint64* StackFrames, int32 NumS
 	EnsureLock.Unlock();
 }
 
+#if PLATFORM_MAC && PLATFORM_MAC_X86 && WITH_EDITOR && !IS_PROGRAM
+// Use the same default device as FMetalDynamicRHI. Core does not link Metal;
+// keep the system framework lookup local to this explicit editor capability.
+static bool IsQualifiedIntelMac2HairDevice()
+{
+	void* Metal = FPlatformProcess::GetDllHandle(TEXT("/System/Library/Frameworks/Metal.framework/Metal"));
+	if (!Metal)
+	{
+		return false;
+	}
+
+	bool bQualified = false;
+	@autoreleasepool
+	{
+		const auto CreateDefaultDevice = reinterpret_cast<decltype(&MTLCreateSystemDefaultDevice)>(
+			FPlatformProcess::GetDllExport(Metal, TEXT("MTLCreateSystemDefaultDevice")));
+		const auto CopyDevices = reinterpret_cast<decltype(&MTLCopyAllDevices)>(
+			FPlatformProcess::GetDllExport(Metal, TEXT("MTLCopyAllDevices")));
+		if (CreateDefaultDevice && CopyDevices)
+		{
+			id<MTLDevice> Device = CreateDefaultDevice();
+			NSArray<id<MTLDevice>>* Devices = CopyDevices();
+			bool bMatchedDefault = false;
+			bool bOtherDiscrete = false;
+			for (id<MTLDevice> Other in Devices)
+			{
+				bMatchedDefault |= Other.registryID == Device.registryID;
+				bOtherDiscrete |= !Other.isLowPower && Other.registryID != Device.registryID;
+			}
+			bQualified = Device && bMatchedDefault && !bOtherDiscrete
+				&& [Device.name isEqualToString:@"AMD Radeon Pro 5500M"]
+				&& !Device.isLowPower && !Device.isRemovable && !Device.isHeadless
+				&& [Device supportsFamily:MTLGPUFamilyMac2] && [Device supportsFamily:MTLGPUFamilyMetal3]
+				&& ![Device supportsFamily:MTLGPUFamilyApple7]
+				&& Device.argumentBuffersSupport == MTLArgumentBuffersTier2
+				&& [Device supportsTextureSampleCount:1] && [Device supportsTextureSampleCount:2]
+				&& [Device supportsTextureSampleCount:4] && [Device supportsTextureSampleCount:8];
+#if !__has_feature(objc_arc)
+			[Devices release];
+			[Device release];
+#endif
+		}
+	}
+	FPlatformProcess::FreeDllHandle(Metal);
+	return bQualified;
+}
+#else
 typedef NSArray* (*MTLCopyAllDevices)(void);
+#endif
 
 bool FMacPlatformMisc::HasPlatformFeature(const TCHAR* FeatureName)
 {
+#if PLATFORM_MAC && PLATFORM_MAC_X86 && WITH_EDITOR && !IS_PROGRAM
+	if (FCString::Stricmp(FeatureName, TEXT("MetalIntelMac2Groom")) == 0)
+	{
+		return IsQualifiedIntelMac2HairDevice();
+	}
+#endif
 	if (FCString::Stricmp(FeatureName, TEXT("Metal")) == 0)
 	{
 #if PLATFORM_MAC_ARM64

@@ -40,6 +40,38 @@ static FString GetParentIniFromDDPI(const FString& DDPIPath)
 	return IniParent;
 }
 
+#if PLATFORM_MAC && PLATFORM_MAC_X86 && WITH_EDITOR && !IS_PROGRAM
+static bool IsIntelMac2GroomRequest()
+{
+	if (!FCommandLine::IsInitialized() || !FPaths::IsProjectFilePathSet())
+	{
+		return false;
+	}
+	const TCHAR* CommandLine = FCommandLine::Get();
+	return FParse::Param(CommandLine, TEXT("IntelMac2Groom"))
+		&& FParse::Param(CommandLine, TEXT("metalsm5"))
+		&& !FParse::Param(CommandLine, TEXT("metalsm6"))
+		&& !FParse::Param(CommandLine, TEXT("nullrhi"));
+}
+
+// Admit only the SM5 hair capability, not arbitrary platform flags. The
+// normal RHI parser still owns property hashing and permutation selection.
+static bool IsIntelMac2GroomProfile(const FString& Contents, const FString& Path)
+{
+	FConfigFile Profile;
+	Profile.ProcessInputFileContents(Contents, Path);
+	const FConfigSection* Section = Profile.FindSection(TEXT("ShaderPlatform METAL_SM5"));
+	FString Value;
+	return Profile.Num() == 1 && Section && Section->Num() == 5
+		&& Section->GetString(TEXT("Language"), Value) && Value == TEXT("Metal")
+		&& Section->GetString(TEXT("ShaderFormat"), Value) && Value == TEXT("SF_METAL_SM5")
+		&& Section->GetString(TEXT("MaxFeatureLevel"), Value) && Value == TEXT("SM5")
+		&& Section->GetString(TEXT("bSupportsHairStrandGeometry"), Value) && Value == TEXT("true")
+		&& Section->GetString(TEXT("FriendlyName"), Value)
+		&& Value == TEXT("LOCTEXT(\"FriendlyShaderPlatformName_MacSM5\", \"Mac Metal SM5\")");
+}
+#endif
+
 static const TArray<FString> GetAllDataDrivenIniFilenames()
 {
 	TArray<FString> DataDrivenIniFilenames;
@@ -71,6 +103,24 @@ static const TArray<FString> GetAllDataDrivenIniFilenames()
 			DataDrivenIniFilenames.AddUnique(IniPath); // need AddUnique because if there's no project specified then ProjectConfigDir will be EngineConfigDir
 		}
 	}
+
+#if PLATFORM_MAC && PLATFORM_MAC_X86 && WITH_EDITOR && !IS_PROGRAM
+	if (IsIntelMac2GroomRequest())
+	{
+		const FString Directory = FPaths::Combine(FPaths::ProjectPlatformExtensionDir(TEXT("Mac")), TEXT("Config"));
+		const FString Profile = FPaths::Combine(Directory, TEXT("DataDrivenPlatformInfo.IntelMac2Groom.ini"));
+		const FString Standard = FPaths::Combine(Directory, TEXT("DataDrivenPlatformInfo.ini"));
+		FString Contents;
+		if (!IFileManager::Get().FileExists(*Standard)
+			&& IFileManager::Get().FileExists(*Profile)
+			&& FFileHelper::LoadFileToString(Contents, *Profile)
+			&& IsIntelMac2GroomProfile(Contents, Profile)
+			&& FPlatformMisc::HasPlatformFeature(TEXT("MetalIntelMac2Groom")))
+		{
+			DataDrivenIniFilenames.AddUnique(Profile);
+		}
+	}
+#endif
 
 	return DataDrivenIniFilenames;
 }
@@ -191,9 +241,26 @@ bool FDataDrivenPlatformInfoRegistry::LoadDataDrivenIniFile(int32 Index, FConfig
 	FString IniContents;
 	if (FFileHelper::LoadFileToString(IniContents, *IniFilenames[Index]))
 	{
+#if PLATFORM_MAC && PLATFORM_MAC_X86 && WITH_EDITOR && !IS_PROGRAM
+		const bool bScopedIntelMac2 = IniFilenames[Index].EndsWith(TEXT("/DataDrivenPlatformInfo.IntelMac2Groom.ini"));
+		if (bScopedIntelMac2 && !IsIntelMac2GroomProfile(IniContents, IniFilenames[Index]))
+		{
+			UE_LOGF(LogCore, Warning, "Ignoring invalid project Intel Mac2 Groom profile");
+			return false;
+		}
+#endif
 		IniFile.ProcessInputFileContents(IniContents, IniFilenames[Index]);
 
 		// platform extension paths are different (engine/platforms/platform/config, not engine/config/platform)
+#if PLATFORM_MAC && PLATFORM_MAC_X86 && WITH_EDITOR && !IS_PROGRAM
+		// Project overrides may be absolute. The generic prefix test strips the
+		// root slash and would then label this opt-in shader platform "Config".
+		if (bScopedIntelMac2)
+		{
+			PlatformName = FPaths::GetCleanFilename(FPaths::GetPath(FPaths::GetPath(IniFilenames[Index])));
+		}
+		else
+#endif
 		if (IniFilenames[Index].StartsWith(FPaths::EnginePlatformExtensionDir(TEXT("")).TrimChar('/')))
 		{
 			PlatformName = FPaths::GetCleanFilename(FPaths::GetPath(FPaths::GetPath(IniFilenames[Index])));

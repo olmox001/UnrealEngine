@@ -30,11 +30,104 @@ Full-scene Nanite versus reduced fallback still differs. The Triangles
 visualizer has a known crash; avoid it. Full VSM coverage, broad plugin
 testing, inline hardware RT, Path Tracer and Shipping visual validation
 remain open. The separate Groom qualification project, assets, diagnostic
-plugin and temporary test profile are not part of this branch. Do not
+plugin and unrestricted test overrides are not part of this branch. Do not
 enable platform capabilities globally or run destructive test fixtures
 against production content.
 
-The earlier qualification notes below are retained as historical context.
+### Opt-in Hair Strands in the Mac editor
+
+The source on this branch, including its changes, is licensed for use only
+as Licensed Technology under the [included Unreal Engine agreement](../../../../../LICENSE.md).
+
+This is an editor-only profile, not a change to the global Mac shader
+platform or a switch to another renderer. It uses Epic's normal shader
+platform registry, hair permutations, binding, visibility and Niagara
+solver. It does not rewrite assets or install a separate solver.
+
+To exercise the tested path after rebuilding the Mac editor:
+
+1. Enable the project's normal Groom and Niagara dependencies and compute
+   skin cache. Use an actual strand LOD, its matching skeletal mesh binding
+   and a suitable physics asset. For simulation, enable the authored solver
+   for the relevant hair group. A cards-only LOD is a separate fallback.
+   In the [MetaHuman pipeline](../../../../Plugins/MetaHuman/MetaHumanCharacter/Source/MetaHumanDefaultEditorPipeline/Private/Item/MetaHumanGroomEditorPipeline.cpp),
+   Medium and Low set both decimation fractions to zero, High takes the LOD1
+   fractions and Cinematic skips this optimization. Inspect the built asset
+   and its LOD mapping; changing a platform flag cannot restore missing data.
+2. Copy [the scoped profile](Profiles/DataDrivenPlatformInfo.IntelMac2Groom.ini)
+   to `<Project>/Platforms/Mac/Config/DataDrivenPlatformInfo.IntelMac2Groom.ini`.
+   Do not rename it to `DataDrivenPlatformInfo.ini`. An existing standard
+   project platform file takes precedence.
+3. Launch the editor with the project and
+   `-metal -metalsm5 -metalprivateheaps -noraytracing -IntelMac2Groom`.
+   The explicit project file and switch are both required. To return to
+   stock selection, omit `-IntelMac2Groom` and restart. Do not purge caches.
+
+The device check is deliberately narrow: an Intel x86-64 Mac, default
+Radeon Pro 5500M with Mac2 and Metal 3 support, the tested sample counts,
+tier-2 argument buffers and no second discrete device. SM6, NullRHI and
+unrecognized profiles are not accepted. Ordinary project and asset settings
+still apply. A positive setting alone is not evidence of strand rendering.
+
+The hardware test used two fresh editor processes with the same profile
+and project contents. With no opt-in, cards remained supported and strand
+geometry was unavailable. With the opt-in, the saved MetaHuman test scene
+reopened without a diagnostic plugin. GPU readback verified hair visibility,
+depth and the built-in Niagara spring solver on 780 guides (6,240 nodes).
+The motion test ran at a fixed 30 Hz with the stock hair buffer-swap
+setting and no Hair Strands console override. This does not certify
+arbitrary grooms, automatic LOD transitions, packaged game support or
+collision accuracy. In separate contact tests, eight near-root nodes on
+five guides remained inside the head collision proxy. No character data
+or diagnostic project is distributed.
+
+### Installed-editor check, 2026-12-15
+
+The test installation used the normal editor module path. Its exact
+build-specific SHA-256 identities are recorded here for diagnostics,
+not as a promise of identical hashes from a different toolchain:
+
+- Universal `libUnrealEditor-Core.dylib`: `6b9ac6b4f19ecd0c0913036b7cfafb92cff528ec360ab1a6c02844ad8c2f73dc`.
+- x86-64 slice: `9ae2fd215d726beaa842c6bacb457b5e8ac2c4406b1795e4dbfecb12bd188aad`.
+- arm64 slice: `705f795ecf18e8b17d727806f3691b5fc8277579c2f08c77ab1bb567891c22b5`, byte-identical to the backup.
+
+The unchanged link reproduced all 31 checked Intel sections when the
+additional RPATH was applied after linking. The candidate retained all
+10,242 exports, loader paths and dependencies. Both slices passed local
+signature checks. This is an unofficial build, not an Epic-signed update.
+Twenty registry controls passed on the thin and signed universal images,
+including missing, invalid and conflicting profiles. Both editor processes
+mapped the installed Core image by file identity and digest.
+
+The active run captured 45 movement ticks. Compared with the earlier
+strand reference, normalized RMS was 0.00170 across 921,600 pixels
+and 0.00404 over hair. The closer negative control (cards or no hair)
+differed by 0.08548 over hair. These are scene-specific checks, not
+a frame-rate benchmark. They reused existing caches; no new live shader
+worker was observed. No change was made to the worker executable or its
+Core library for this feature.
+
+Peak RMS tip displacement was 0.152 mm in solver space relative to
+the static sample. Eight of 4,680 mobile nodes lay below the sampled skin
+surface at rest and in motion. The largest projected residual was <1.574 mm;
+36 to 37 edge cases remained indeterminate. This is an open surface sample,
+not a closed-mesh test. None of the confirmed penetrations was at a tip.
+
+The editor profile does not change standalone Development, DebugGame or
+Shipping. Earlier Development and DebugGame sample-map captures matched;
+they did not include this hair profile. Shipping has no validated image.
+The test harnesses below are not installation steps. In particular:
+
+- The legacy Groom gate selects Medium assembly quality; it cannot establish
+  that an output actually contains strand data. Both Groom and Nanite gates
+  remove actors in test levels. Use disposable projects only.
+- The historical integrated-build installer references an earlier Core
+  artifact. Do not use it to update this module. Rebuild the editor from
+  the matching sources instead.
+
+## Historical test notes
+
+The following describes the earlier baseline, not current blockers.
 
 Experimental, opt-in Radeon Pro 5500M / Mac2 path. Not an Epic-supported configuration.
 Run the native GPU probes with UE_ENGINE_DIR pointing to an installed matching
@@ -48,10 +141,10 @@ dependencies. It removes only known fixture actors, changes preview material
 to Editable, and captures body, face, and controlled emissive-light A/B
 screenshots. It is not intended for use in production projects. Set SM5,
 software Lumen, distance fields, and disable Nanite and VSM for this baseline.
-CompareEmissiveBounce.swift checks the neutral wall region in those screenshots.
+The emissive comparison used a neutral wall region in those screenshots.
 
 Observed on Radeon Pro 5500M: preview face and body rendered; missing cloud
-face rig and high-resolution texture sources block final character assembly.
+face rig and high-resolution textures blocked assembly at that stage.
 Software Lumen illuminated neutral walls from an emissive panel without direct
 lights, hardware RT, or screen tracing; disabling Lumen removed the bounce.
 This does not qualify every Lumen feature. Full Nanite engine integration,
@@ -62,7 +155,7 @@ audit-plugins-v2.py takes the engine path and the log directory. It reports
 Mach-O architecture and loading evidence, not functional support.
 
 
-## Parallel render pass residency and shader startup
+### Parallel render pass residency and shader startup
 
 On the Mac2 Nanite profile, global/material shader compilation completed, but
 the first parallel depth prepass asserted in FMetalCommandEncoder::UseResources.
@@ -74,7 +167,8 @@ children. The original child submission/ownership rules remain unchanged.
 Build verification: Intel MetalRHI editor and Development units rebuilt and
 linked; all 102 externally exported MetalRHI symbols match the previous
 installed module. Shipping and DebugGame runtime links also completed.
-The actual post-fix Nanite frame/visual gate remains to be qualified.
+Subsequent Nanite hardware and compute frames rendered; the reduced
+fallback comparison still differs as noted above.
 
 The shader format version and shader sources are unchanged by this RHI-only
 fix. Preserve the existing DDC rather than invalidate it on restart. The
