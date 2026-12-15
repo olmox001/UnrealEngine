@@ -103,7 +103,7 @@ void FMetalRHICommandContext::SetupParallelContext(const FRHIParallelRenderPassI
 	
 	FMetalParallelRenderPassInfo* ParallelInfo = static_cast<FMetalParallelRenderPassInfo*>(InRenderPassInfo->RHIPlatformData);
 	
-	CurrentEncoder.BeginRenderCommandEncoding(ParallelInfo->RenderPassDesc, ParallelInfo->ParallelEncoder);
+	CurrentEncoder.BeginRenderCommandEncoding(ParallelInfo->RenderPassDesc, ParallelInfo->ParallelEncoder, ParallelInfo->ParentCommandBuffer);
 	
 	RenderPassInfo = *static_cast<const FRHIRenderPassInfo*>(InRenderPassInfo);
 	RenderPassDesc = ParallelInfo->RenderPassDesc;
@@ -291,6 +291,7 @@ void FMetalRHICommandContext::RHIBeginParallelRenderPass(TSharedPtr<FRHIParallel
 	bool bUseStageCounterSamples = Device.SupportsFeature(EMetalFeaturesStageCounterSampling);
 	MTLParallelRenderCommandEncoderPtr Encoder = CurrentEncoder.BeginParallelRenderCommandEncoding(bUseStageCounterSamples ? Device.GetCounterSampler() : nullptr);
 	
+	ParallelRenderPassInfo->ParentCommandBuffer = CurrentEncoder.GetCommandBuffer();
 	ParallelRenderPassInfo->ParallelEncoder = Encoder;
 	ParallelRenderPassInfo->RenderPassDesc = RenderPassDesc;
 	

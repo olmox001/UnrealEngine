@@ -9,6 +9,10 @@
 #include "RHIBreadcrumbs.h"
 #include "MetalProfiler.h"
 #include "MetalCommandQueue.h"
+#if PLATFORM_MAC_X86
+#include "HAL/CriticalSection.h"
+#include "Misc/ScopeLock.h"
+#endif
 
 class FMetalCommandBuffer
 {
@@ -38,6 +42,23 @@ public:
     // objects explicitly until this work buffer is retired by MetalSubmission.
     void HoldResidencyObject(NS::Object* Object)
     {
+        FScopeLock Lock(&ResidencyObjectsCS);
+        HoldResidencyObjectLocked(Object);
+    }
+
+    template<typename TObject>
+    void HoldResidencyObjects(const TArray<TObject*>& Objects)
+    {
+        FScopeLock Lock(&ResidencyObjectsCS);
+        for (TObject* Object : Objects)
+        {
+            HoldResidencyObjectLocked(Object);
+        }
+    }
+
+private:
+    void HoldResidencyObjectLocked(NS::Object* Object)
+    {
         check(Object);
         bool bAlreadyHeld = false;
         HeldResidencyObjects.Add(Object, &bAlreadyHeld);
@@ -46,6 +67,8 @@ public:
             Object->retain();
         }
     }
+
+public:
 #endif
 	
 #if WITH_RHI_BREADCRUMBS
@@ -138,6 +161,7 @@ public:
 private:
     MTL::CommandBuffer* CommandBuffer;
 #if PLATFORM_MAC_X86
+    FCriticalSection ResidencyObjectsCS;
     TSet<NS::Object*> HeldResidencyObjects;
 #endif
 };

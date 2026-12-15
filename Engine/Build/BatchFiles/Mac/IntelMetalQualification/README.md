@@ -24,3 +24,29 @@ plugin functionality require further validation.
 
 audit-plugins-v2.py takes the engine path and the log directory. It reports
 Mach-O architecture and loading evidence, not functional support.
+
+
+## Parallel render pass residency and shader startup
+
+On the Mac2 Nanite profile, global/material shader compilation completed, but
+the first parallel depth prepass asserted in FMetalCommandEncoder::UseResources.
+A parallel child deliberately has no owned FMetalCommandBuffer. The residency
+hold now borrows the parent buffer for the lifetime of the parallel pass; a
+buffer-local critical section protects deduplication and retention by concurrent
+children. The original child submission/ownership rules remain unchanged.
+
+Build verification: Intel MetalRHI editor and Development units rebuilt and
+linked; all 102 externally exported MetalRHI symbols match the previous
+installed module. Shipping and DebugGame runtime links also completed.
+The actual post-fix Nanite frame/visual gate remains to be qualified.
+
+The shader format version and shader sources are unchanged by this RHI-only
+fix. Preserve the existing DDC rather than invalidate it on restart. The
+ordinary installed editor uses ZenLocal, while earlier Nanite qualification
+runs used a separate filesystem Local store. Unreal's existing DDC graph
+syntax can read both for a subsequent qualification run:
+\`-DDC=(Local,ZenLocal) -LocalDataCachePath=<existing qualification cache>\`.
+Do not reuse incompatible profile shader maps or clear the current cache.
+A static 35% splash percentage alone is not proof of a hang: screenshots of
+the ordinary editor showed 2727, 2576, then 2294 outstanding shaders, with
+active DXC/Metal worker stacks and recently updated job batches.

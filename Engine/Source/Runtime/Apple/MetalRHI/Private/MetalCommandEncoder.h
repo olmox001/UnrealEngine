@@ -271,7 +271,7 @@ public:
 	/**
 	 * Begins encoding rendering commands into the parallel render encoder (no command buffer required)
 	 */
-	void BeginRenderCommandEncoding(MTL::RenderPassDescriptor* RenderPassDesc, MTLParallelRenderCommandEncoderPtr ParallelEncoder);
+	void BeginRenderCommandEncoding(MTL::RenderPassDescriptor* RenderPassDesc, MTLParallelRenderCommandEncoderPtr ParallelEncoder, FMetalCommandBuffer* ParentCommandBuffer);
 	
 	/** Begins encoding compute commands into the current command buffer. No other encoder may be active. */
 	void BeginComputeCommandEncoding(MTL::DispatchType Type = MTL::DispatchTypeSerial, FMetalCounterSampler* Sampler = nullptr);
@@ -610,6 +610,14 @@ public:
     MTL::RenderPassDescriptor* RenderPassDesc = nullptr;
 	
     FMetalCommandBuffer* CommandBuffer = nullptr;
+#if PLATFORM_MAC_X86
+    // Non-owning: never submit/end this from a child encoder.
+    FMetalCommandBuffer* ParallelResidencyCommandBuffer = nullptr;
+    FMetalCommandBuffer* GetResidencyCommandBuffer() const
+    {
+        return bIsParallelEncoding ? ParallelResidencyCommandBuffer : CommandBuffer;
+    }
+#endif
 	
 	MTLParallelRenderCommandEncoderPtr ParallelRenderCommandEncoder;
     MTLRenderCommandEncoderPtr RenderCommandEncoder;

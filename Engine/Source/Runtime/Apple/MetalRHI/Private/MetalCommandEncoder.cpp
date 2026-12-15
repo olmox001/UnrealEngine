@@ -404,8 +404,12 @@ void FMetalCommandEncoder::BeginRenderCommandEncoding(FMetalCounterSampler* Samp
 	EncoderFence = CommandQueue.CreateFence(Label);
 }
 
-void FMetalCommandEncoder::BeginRenderCommandEncoding(MTL::RenderPassDescriptor* InRenderPassDesc, MTLParallelRenderCommandEncoderPtr ParallelEncoder)
+void FMetalCommandEncoder::BeginRenderCommandEncoding(MTL::RenderPassDescriptor* InRenderPassDesc, MTLParallelRenderCommandEncoderPtr ParallelEncoder, FMetalCommandBuffer* ParentCommandBuffer)
 {
+#if PLATFORM_MAC_X86
+    check(!CommandBuffer && !ParallelResidencyCommandBuffer && ParentCommandBuffer);
+    ParallelResidencyCommandBuffer = ParentCommandBuffer;
+#endif
 	ResourceUsage.Empty();
 
 	RenderPassDesc = InRenderPassDesc;
@@ -699,6 +703,9 @@ TRefCountPtr<FMetalFence> FMetalCommandEncoder::EndEncoding()
             RenderCommandEncoder.reset();
             EncoderFence = nullptr;
 			bIsParallelEncoding = false;
+#if PLATFORM_MAC_X86
+            ParallelResidencyCommandBuffer = nullptr;
+#endif
         }
     }
 	else if(IsParallelRenderCommandEncoderActive())
@@ -1551,11 +1558,9 @@ void FMetalCommandEncoder::UseHeaps(TArray<MTL::Heap*> const& Heaps, const MTL::
 #if PLATFORM_MAC_X86
     if (RenderCommandEncoder || ComputeCommandEncoder)
     {
-        check(CommandBuffer);
-        for (MTL::Heap* Heap : Heaps)
-        {
-            CommandBuffer->HoldResidencyObject(Heap);
-        }
+        FMetalCommandBuffer* Residency = GetResidencyCommandBuffer();
+        check(Residency);
+        Residency->HoldResidencyObjects(Heaps);
     }
 #endif
 	if (RenderCommandEncoder)
@@ -1595,8 +1600,9 @@ void FMetalCommandEncoder::UseResource(MTL::Resource* Resource, MTL::ResourceUsa
 #if PLATFORM_MAC_X86
     if (RenderCommandEncoder || ComputeCommandEncoder)
     {
-        check(CommandBuffer);
-        CommandBuffer->HoldResidencyObject(Resource);
+        FMetalCommandBuffer* Residency = GetResidencyCommandBuffer();
+        check(Residency);
+        Residency->HoldResidencyObject(Resource);
     }
 #endif
 	// TODO: Rework residency caching (current one is broken)
@@ -1629,11 +1635,9 @@ void FMetalCommandEncoder::UseResources(TArray<MTL::Resource*> const& Resources,
 #if PLATFORM_MAC_X86
     if (RenderCommandEncoder || ComputeCommandEncoder)
     {
-        check(CommandBuffer);
-        for (MTL::Resource* Resource : Resources)
-        {
-            CommandBuffer->HoldResidencyObject(Resource);
-        }
+        FMetalCommandBuffer* Residency = GetResidencyCommandBuffer();
+        check(Residency);
+        Residency->HoldResidencyObjects(Resources);
     }
 #endif
 	if (RenderCommandEncoder)

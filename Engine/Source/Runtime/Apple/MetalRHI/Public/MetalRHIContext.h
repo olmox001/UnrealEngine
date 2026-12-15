@@ -27,6 +27,8 @@ struct FMetalParallelRenderPassInfo
 {
 	MTLParallelRenderCommandEncoderPtr ParallelEncoder;
 	MTL::RenderPassDescriptor* RenderPassDesc = nullptr;
+	// Borrowed from the parent for the lifetime of the parallel pass.
+	FMetalCommandBuffer* ParentCommandBuffer = nullptr;
 };
 
 enum class EMetalFlushFlags
