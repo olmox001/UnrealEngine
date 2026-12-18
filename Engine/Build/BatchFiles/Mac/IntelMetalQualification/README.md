@@ -257,8 +257,14 @@ Run later in a real free slot: record package/target/format coverage and a
 normal producer exit, verified pak size/SHA, exact engine/profile and worker,
 and the number of jobs/misses at startup. Compare the same first usable map
 and tool endpoint with and without the staged pak, each with a separate
-empty writable cache and no asset or settings differences. Do not promote a
-pak solely because it exists, and do not claim a speedup before measuring one.
+empty writable cache and no asset or settings differences. Each trial store is
+an inline FileSystem configuration, not an InstalledLocal alias: the latter
+inherits global path overrides and cannot ensure an isolated cold start.
+Reject a run if the native log does not show the named store and exactly the
+expected writable path, if the requested pak did not mount, or if the graph
+fell back to another store. Pin the actual x86 MetalShaderFormat slices used
+by the editor and ShaderCompileWorker along with the content/profile. Do not
+promote a pak solely because it exists or claim a speedup before measuring one.
 Keep cache housekeeping and PSO measurement separate. The planner does not
 start a process, change project settings, or execute the approval-sensitive
 build, benchmark or cache deployment for you.

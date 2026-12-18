@@ -90,7 +90,11 @@ def recipe(exe, descriptor, work, host_profile, version, pins):
     """Construct a single producer and two isolated GUI comparisons."""
     package = work / "Compressed.ddp"
     def local(k):
-        return f"LZ{k}=InstalledLocal(Path={quoted(work / k)},DeleteUnused=false,Clean=false,Flush=false,PromptIfMissing=false)"
+        # Do not derive from InstalledLocal: its environment, command-line and
+        # Editor Preferences overrides are applied after Path and could redirect
+        # a nominally cold run to the user's populated cache.
+        return (f"IntelSM5Trial{k}=(Type=FileSystem,Path={quoted(work / k)},"
+                "ReadOnly=false,DeleteUnused=false,Clean=false,Flush=false,PromptIfMissing=false)")
     producer = f'-DDC=(InstalledEnginePak,SeedWriter=(Type=WritePak,Filename={quoted(package)},Compressed=true),{local("P")})'
     first = f'-DDC=(InstalledEnginePak,{local("A")})'
     seeded = f'-DDC=(InstalledEnginePak,SeedReader=(Type=ReadPak,Filename={quoted(package)},Compressed=true),{local("B")})'
@@ -102,6 +106,7 @@ def recipe(exe, descriptor, work, host_profile, version, pins):
     return {
         "status": "PLANNED_ONLY", "schema": "ue59-intel-metal-cold-ddc/1", "engine_version": version,
         "profile_pins_sha256": pins, "stage_pak": str(package),
+        "expected_local_stores": {f"IntelSM5Trial{k}": str(work / k) for k in "PAB"},
         "producer": base + host_profile + ["-Run=DerivedDataCache", "-fill", "-Dev", "-AllowCommandletRendering",
                                            "-TargetPlatform=All", "-Unattended", producer] + env("P"),
         "control_first_open": base + host_profile + [first] + env("A"),
@@ -113,6 +118,7 @@ def recipe(exe, descriptor, work, host_profile, version, pins):
             "The project is input. This planner starts nothing. Before execution an owner must authorize that real project and confirm paths, including native Unreal launch side effects, stay within its approved workspace.",
             "Do not run alongside another editor or remove existing cache data. Native exclusion policy and missing SDKs remain visible as unverified coverage; do not silently narrow the manifest.",
             "Keep startup asset and plugin settings identical. Measure map/viewport readiness and tools/MCP readiness if enabled, global/material shader jobs and cache hit evidence. Separate driver PSO creation and gameplay timing from CPU shader compilation.",
+            "Use the named dedicated FileSystem stores. Verify the exact writable path and expected pak(s) in each native log; reject graph fallback or an unexpected cache store.",
             "Use two distinct empty writable caches. Carry the pak only after closed native output, complete asset/format coverage and a measured comparison with no feature regressions.",
         ],
     }
@@ -174,7 +180,17 @@ def self_test():
     check(p["control_first_open"] != p["seeded_first_open"] and set(p["required_empty_stage_dirs"]).isdisjoint({"/UnrealAssetFixture"}))
     check(any("WritePak" in s and "InstalledEnginePak" in s for s in raw))
     check(any("SeedReader" in s and "Compressed.ddp" in s for s in p["seeded_first_open"]))
-    return {"status": "PASS", "checks": 10, "scope": "argv/profile planner only; no compiler or editor invocation"}
+    graphs = tuple(next(arg for arg in p[name] if arg.startswith("-DDC="))
+                   for name in ("producer", "control_first_open", "seeded_first_open"))
+    for k, graph in zip("PAB", graphs):
+        check(f'IntelSM5Trial{k}=(Type=FileSystem,Path="{p["expected_local_stores"][f"IntelSM5Trial{k}"]}",'
+              "ReadOnly=false,DeleteUnused=false,Clean=false,Flush=false" in graph)
+        check(not any(token in graph for token in ("InstalledLocal", "EnvPathOverride", "EditorOverrideSetting",
+                                                   "CommandLineOverride", "ZenLocal", "Cloud", "Base=")))
+    check(len(set(p["expected_local_stores"].values())) == 3)
+    check("SeedWriter" not in graphs[1] and "SeedReader" not in graphs[1]
+          and "SeedWriter" not in graphs[2] and "SeedReader" not in graphs[0])
+    return {"status": "PASS", "checks": 18, "scope": "argv, backend-isolation and profile rules only; no UE invocation"}
 
 
 def main():
