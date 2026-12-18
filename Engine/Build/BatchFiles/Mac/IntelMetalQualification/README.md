@@ -180,3 +180,23 @@ Do not reuse incompatible profile shader maps or clear the current cache.
 A static 35% splash percentage alone is not proof of a hang: screenshots of
 the ordinary editor showed 2727, 2576, then 2294 outstanding shaders, with
 active DXC/Metal worker stacks and recently updated job batches.
+
+## Check a source / module build / installation before a Mac update
+
+Keep the Git source checkout, module build and canonical installation as
+separate roles of one build chain. The source-parity checker reads selected
+files and Git blobs; it does not stage files, change branches, rebuild,
+clear DDC or replace a loaded binary. Supply the exact candidate or published
+commit, not a movable branch label:
+
+    python3 VerifyIntelSourceParity.py --source /path/to/source \
+      --module-build /path/to/module-build --installed /path/to/UE_5.9 \
+      --git-ref <40-character-commit>
+
+The report distinguishes paths missing from a sparse checkout, source matching
+across copies but not yet in Git, and actual mismatches. Use --path to inspect
+only specified Engine-relative files, or --self-test for the offline checks.
+Source parity is not qualification of signed Mach-O slices, loaded modules,
+the renderer, or a packaged game. Before installing anything, separately pin
+the module and runtime receipts, verify x86_64 and unchanged arm64 content,
+and avoid replacing files mapped by a running editor.
