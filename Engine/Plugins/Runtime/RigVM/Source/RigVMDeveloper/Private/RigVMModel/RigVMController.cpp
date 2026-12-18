@@ -25609,6 +25609,51 @@ FRigVMClientPatchResult URigVMController::PatchRerouteNodesOnLoad()
 
 	if (const URigVMGraph* Graph = GetGraph())
 	{
+#if PLATFORM_MAC && PLATFORM_MAC_X86
+		// During DuplicateObject the graph has serialized link paths, but
+		// the reciprocal pin lists are transient. If a scalar reroute has
+		// not yet been indexed, use the same reciprocal updates as Graph::PostLoad
+		// before classifying it as obsolete. Never invent or retain a broken
+		// edge, and scan the graph links at most once per model.
+		TSet<const URigVMPin*> UnindexedReroutes;
+		for (URigVMNode* Node : Graph->GetNodes())
+		{
+			if (const URigVMRerouteNode* Reroute = Cast<URigVMRerouteNode>(Node))
+			{
+				const URigVMPin* Value = Reroute->FindPin(URigVMRerouteNode::ValueName);
+				if (Value && Value->Links.IsEmpty() && !Value->IsExecuteContext() && !Value->IsStruct() && !Value->IsArray())
+				{
+					UnindexedReroutes.Add(Value);
+				}
+			}
+		}
+
+		if (!UnindexedReroutes.IsEmpty())
+		{
+			int32 RecoveredLinks = 0;
+			for (URigVMLink* Link : Graph->GetLinks())
+			{
+				if (!Link || Link->GetGraph() != Graph)
+				{
+					continue;
+				}
+				URigVMPin* Source = Link->GetSourcePin();
+				URigVMPin* Target = Link->GetTargetPin();
+				if (Source && Target && (UnindexedReroutes.Contains(Source) || UnindexedReroutes.Contains(Target)) &&
+					Source->GetGraph() == Graph && Target->GetGraph() == Graph)
+				{
+					Source->Links.AddUnique(Link);
+					Target->Links.AddUnique(Link);
+					++RecoveredLinks;
+				}
+			}
+			UE_LOGF(LogRigVMDeveloper, Verbose,
+				"MacIntel scalar reroute index: recovered %d graph links for %d candidates in %ls",
+				RecoveredLinks, UnindexedReroutes.Num(), *Graph->GetPathName());
+		}
+#endif
+
+
 		TArray<URigVMRerouteNode*> ReroutesToTurnIntoConstant;
 		TArray<URigVMRerouteNode*> ReroutesToTurnIntoMakeStruct;
 		TArray<URigVMRerouteNode*> ReroutesToTurnIntoBreakStruct;
