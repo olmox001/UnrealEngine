@@ -7,6 +7,8 @@ D="$E/Source/ThirdParty/ShaderConductor/ShaderConductor/External/DirectXShaderCo
 H="$E/Source/ThirdParty/Apple/MetalShaderConverter/include/metal_irconverter"
 R="$E/Source/ThirdParty/Apple/MetalShaderConverter/include/metal_irconverter_runtime"
 DL="$E/Binaries/ThirdParty/ShaderConductor/Mac"; IL="$E/Binaries/ThirdParty/Apple/MetalShaderConverter/Mac"
+/usr/bin/xcrun clang++ -std=c++17 -I"$D/.." -I"$E/Source/ThirdParty/ShaderConductor/ShaderConductor/Include" Tests/MetalDerivativeProbe.cpp "$DL/libShaderConductor.dylib" "$DL/libdxcompiler.dylib" -Wl,-rpath,"$DL" -o Build/MetalDerivativeProbe
+Build/MetalDerivativeProbe 2>&1 | tee Reports/regression-MetalDerivativeProbe.log
 for test in Atomic64BufferProbe Atomic64DualDescriptorProbe Atomic64PaddedDescriptorProbe Atomic64FragmentDescriptorProbe NaniteAtomic64HelperProbe NaniteAtomic64FragmentHelperProbe NaniteAtomic64ClearProbe Atomic32ImageProbe Atomic32ArrayProbe NativeVertexFetchProbe InactiveVertexFetchProbe; do
     /usr/bin/xcrun clang++ -std=c++17 -fobjc-arc -I"$D" -I"$H" -I"$R" "Tests/$test.mm" "$DL/libdxcompiler.dylib" "$IL/libmetalirconverter.dylib" -framework Metal -framework Foundation -Wl,-rpath,"$DL" -Wl,-rpath,"$IL" -o "Build/$test"
     "Build/$test" 2>&1 | tee "Reports/regression-$test.log"

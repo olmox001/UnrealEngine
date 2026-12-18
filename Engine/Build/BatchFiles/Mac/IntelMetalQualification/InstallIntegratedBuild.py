@@ -26,16 +26,43 @@ def merge_slice(original,candidate,out,temp):
         assert symbols(original)==symbols(candidate),"export ABI mismatch: "+original.name
     arm=temp/("arm-"+original.name)
     sp.run(["lipo",str(original),"-thin","arm64","-output",str(arm)],check=True)
-    sp.run(["lipo","-create",str(arm),str(candidate),"-output",str(out)],check=True)
+    # The candidate is already signed. Re-signing the merged file would also
+    # rewrite the original architecture's signature, entitlements and CDHash.
+    sp.run(["lipo",str(original),"-replace","x86_64",str(candidate),"-output",str(out)],check=True)
     check_arm=temp/("check-arm-"+original.name)
     sp.run(["lipo",str(out),"-thin","arm64","-output",str(check_arm)],check=True)
-    assert digest(arm)==digest(check_arm),"ARM slice changed before signing"
+    check_intel=temp/("check-intel-"+original.name)
+    sp.run(["lipo",str(out),"-thin","x86_64","-output",str(check_intel)],check=True)
+    assert digest(arm)==digest(check_arm),"original ARM slice changed"
+    assert digest(candidate)==digest(check_intel),"signed Intel slice changed"
     shutil.copymode(original,out)
-    sp.run(["codesign","--force","--sign","-",str(out)],check=True)
-    sp.run(["codesign","--verify","--strict",str(out)],check=True)
+    sp.run(["codesign","--verify","--all-architectures","--strict",str(out)],check=True)
     assert set(run("lipo","-archs",out).split())=={"x86_64","arm64"}
 
+def require_idle():
+    procs=run("ps","-axo","pid=,comm=").splitlines()
+    active=[]
+    service=Path.home()/"Library/Services/UnrealEditorServices.app/Contents/MacOS/UnrealEditorServices"
+    for row in procs:
+        pid,command=row.strip().split(maxsplit=1)
+        exe=Path(command)
+        if not exe.name.startswith(("UnrealEditor","ShaderCompileWorker","UnrealGame","StandaloneV8Qualification","UnrealBuildTool")):
+            continue
+        # The Finder service is not an editor and normally maps only its
+        # own bundle. Confirm that from the OS instead of stopping it or
+        # ignoring arbitrary processes that happen to have a similar name.
+        if exe==service and exe.resolve()==exe:
+            text=run("/usr/sbin/lsof","-nP","-a","-p",pid,"-d","txt","-Fn")
+            mappings=[Path(x[1:]) for x in text.splitlines() if x.startswith("n")]
+            if service in mappings and not any("Engine" in x.parts or x.name.startswith(("libUnrealEditor-","libShaderCompileWorker-","libUnrealGame-")) for x in mappings):
+                continue
+        active.append(row)
+    if active:
+        raise RuntimeError("Engine is in use: "+str(active))
+
 def main():
+    if not __debug__:
+        raise RuntimeError("Do not disable installer checks with Python -O")
     p=argparse.ArgumentParser()
     p.add_argument("--engine",required=True,type=Path)
     p.add_argument("--source",required=True,type=Path)
@@ -49,9 +76,7 @@ def main():
     for rel in ("Build/Build.version","Binaries/Mac/UnrealEditor.modules","Binaries/Mac/ShaderCompileWorker.modules"):
         assert json.loads((e/rel).read_text())==json.loads((b/rel).read_text()),rel
     assert json.loads((e/"Build/Build.version").read_text())["Changelist"]==61469031
-    procs=run("ps","-axo","pid=,comm=").splitlines()
-    active=[x for x in procs if Path(x.strip().split(maxsplit=1)[-1]).name in ("UnrealEditor","UnrealEditor-Cmd","ShaderCompileWorker","UnrealGame","StandaloneV8Qualification")]
-    assert not active,active
+    require_idle()
     specs=[]
     if a.phase=="editor":
         for name,folder in [("UnrealEditor-MetalRHI","v9-override"),("UnrealEditor-Core","core-override"),("UnrealEditor-Renderer","nanite-integration-override"),("UnrealEditor-RenderCore","nanite-integration-override"),("UnrealEditor-MetalShaderFormat","nanite-integration-override"),("ShaderCompileWorker-MetalShaderFormat","scw-override")]:
@@ -78,8 +103,9 @@ def main():
             assert dst.parent.resolve().is_relative_to(e) and not dst.is_symlink(),dst
             assert src.is_file()
             if dst.exists():
-                assert dst.is_file()
+                assert dst.is_file() and dst.stat().st_uid==os.getuid(),dst
                 copy(dst,epoch/"original"/rel)
+                assert digest(dst)==digest(epoch/"original"/rel),dst
             stage=tmp/str(i)/dst.name
             stage.parent.mkdir()
             if binary:merge_slice(dst,src,stage,stage.parent)
@@ -93,7 +119,10 @@ def main():
         done=[]
         try:
             for x in staged:
+                require_idle()
                 dst=e/x["relative"]
+                assert not dst.is_symlink() and (digest(dst) if dst.exists() else None)==x["original"],dst
+                assert digest(Path(x["stage"]))==x["replacement"]
                 dst.parent.mkdir(parents=True,exist_ok=True)
                 os.replace(x["stage"],dst)
                 done.append(x)

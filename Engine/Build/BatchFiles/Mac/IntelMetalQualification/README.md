@@ -200,3 +200,33 @@ Source parity is not qualification of signed Mach-O slices, loaded modules,
 the renderer, or a packaged game. Before installing anything, separately pin
 the module and runtime receipts, verify x86_64 and unchanged arm64 content,
 and avoid replacing files mapped by a running editor.
+
+## Preserved Intel SM5 source checkpoint (editor rebuild pending)
+
+This checkpoint preserves the Radeon Mac2, Intel x86_64, Metal SM5 sources and
+fixture tools without making new default platform capabilities available.
+The Nanite coverage pair operates only on the opt-in legacy VS/PS path with the
+required buffer-atomic and bindless checks. It forwards the incoming coverage
+mask without replacing Epic's rasterizer. It is not a Triangles visualizer
+fix or a claim of software or hardware ray tracing on this GPU.
+
+The official editor and ShaderCompileWorker x86 slices had the coverage
+markers and valid signatures on the Intel test machine. ARM64 did not have
+those markers. Historical scoped GPU readback passed (receipt SHA-256
+6f7a7a30c4141867ddc2f952e59ff400895e1483473926828afbe8f726cae4e0),
+but the pure hardware resume condition was not met in a separate run and the
+VSM A/B reported an out-of-range physical page. Keep those cases open;
+do not use a built module or a visible Nanite fallback as proof of them.
+
+The separate Intel RigVM reroute-index change is preserved as source for
+regression work only. Test a genuine duplicated MetaHuman face rig with the
+same original pins and links, and a broken-link negative, before promoting a
+new editor binary. The opt-in Groom selector was compiled for x86; it requires
+the exact project profile and launch options described above. Neither a
+source match nor an enabled plugin qualifies Strand simulation in a game.
+
+Tools and device-specific sample profiles in this directory are diagnostics
+only. They were not added to the global engine platform config. Preserve the
+current editor and build cache. Before the eventual rebuild, pin the source,
+compiler worker and module receipts, build without modifying mapped dylibs,
+and confirm the installed binary slices and the real editor/readback.
