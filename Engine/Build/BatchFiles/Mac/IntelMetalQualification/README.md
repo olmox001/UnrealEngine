@@ -230,3 +230,35 @@ only. They were not added to the global engine platform config. Preserve the
 current editor and build cache. Before the eventual rebuild, pin the source,
 compiler worker and module receipts, build without modifying mapped dylibs,
 and confirm the installed binary slices and the real editor/readback.
+
+## First-open shader prebuild for the next Intel SM5 release
+
+The Apple Metal shader compiler and UE ShaderCompileWorkers compile on the CPU.
+Metal SM5 is the Radeon GPU target, not a GPU compilation mode. Metal pipeline
+creation, driver execution and editor preview are separate measurements.
+
+Use the read-only PlanInitialSM5ShaderDDC.py tool to prepare stock Unreal
+argument arrays for the full DDC producer and two first-open comparisons:
+
+    python3 PlanInitialSM5ShaderDDC.py --engine /path/to/UE_5.9 \
+      --module-build /path/to/matching/module-build \
+      --project /path/to/authorized/Project.uproject --trial FirstOpenA
+
+The producer uses DerivedDataCache -fill -Dev -AllowCommandletRendering
+-TargetPlatform=All, with Epic's installed pak plus a staged project cache.
+Keep all mounted assets/maps and configured target formats in scope; report
+stock exclusions or absent SDKs, rather than calling incomplete coverage a
+pass. The host uses the Intel Metal SM5 path. Only request the optional
+intel-mac2-sm5-groom profile if the exact project opt-in file already exists,
+with no conflicting standard platform file. That option is not a global
+capability or a shipping target change.
+
+Run later in a real free slot: record package/target/format coverage and a
+normal producer exit, verified pak size/SHA, exact engine/profile and worker,
+and the number of jobs/misses at startup. Compare the same first usable map
+and tool endpoint with and without the staged pak, each with a separate
+empty writable cache and no asset or settings differences. Do not promote a
+pak solely because it exists, and do not claim a speedup before measuring one.
+Keep cache housekeeping and PSO measurement separate. The planner does not
+start a process, change project settings, or execute the approval-sensitive
+build, benchmark or cache deployment for you.
