@@ -2243,6 +2243,15 @@ public:
 		FVirtualShadowMapArray::SetShaderDefines(OutEnvironment);
 
 		OutEnvironment.SetRenderTargetOutputFormat(0, EPixelFormat::PF_R32_UINT);
+#if PLATFORM_MAC && PLATFORM_MAC_X86
+		// Scope both the material-map key and the Metal job to the legacy VS/PS path.
+		if (!PermutationVector.Get<FMeshShaderDim>() && !PermutationVector.Get<FPrimShaderDim>()
+			&& SupportsLegacyMetalNaniteBufferAtomics(Parameters.Platform)
+			&& IsBindlessFullyEnabled(FShaderPlatformConfig::GetBindlessConfiguration(Parameters.Platform)))
+		{
+			OutEnvironment.SetCompileArgument(TEXT("METAL_MAC2_NANITE_HW_COVERAGE"), true);
+		}
+#endif
 		OutEnvironment.SetDefine(TEXT("SOFTWARE_RASTER"), 0);
 		OutEnvironment.SetDefine(TEXT("USE_ANALYTIC_DERIVATIVES"), 0);
 		OutEnvironment.SetDefine(TEXT("NANITE_MULTI_VIEW"), 1);

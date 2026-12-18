@@ -508,6 +508,27 @@ public:
             {
                 Input.Environment.SetCompileArgument(TEXT("METAL_MAC2_CHECK_DERIVATIVES"), true);
             }
+            // On discrete Mac2, MSC can elide an attachment-less UAV-only fragment.
+            // Export the *incoming* sample mask unchanged. Keep the original Epic
+            // rasterizer (including masked materials, culling and virtual shadows).
+            if (Input.Target.GetFrequency() == SF_Pixel
+                && Input.Environment.GetCompileArgument(TEXT("METAL_MAC2_NANITE_HW_COVERAGE"), false)
+                && Input.ShaderName == TEXT("FHWRasterizePS")
+                && Input.EntryPointName == TEXT("HWRasterizePS")
+                && Input.VirtualSourceFilePath == TEXT("/Engine/Private/Nanite/NaniteRasterizer.usf"))
+            {
+                Input.VirtualSourceFilePath = TEXT("/Engine/Generated/MetalMac2NaniteRaster.usf");
+                Input.Environment.IncludeVirtualPathToContentsMap.Add(Input.VirtualSourceFilePath,
+                    TEXT("#undef HWRasterizePS\n")
+                    TEXT("#define HWRasterizePS Mac2OriginalHWRasterizePS\n")
+                    TEXT("#include \"/Engine/Private/Nanite/NaniteRasterizer.usf\"\n")
+                    TEXT("#undef HWRasterizePS\n")
+                    TEXT("void HWRasterizePS(VSOut In, uint MaskIn : SV_Coverage, out uint MaskOut : SV_Coverage\n")
+                    TEXT("#if MATERIAL_TWOSIDED\n, bool bFrontFace : SV_IsFrontFace\n#endif\n")
+                    TEXT(")\n{\n    MaskOut = MaskIn;\n    Mac2OriginalHWRasterizePS(In\n")
+                    TEXT("#if MATERIAL_TWOSIDED\n, bFrontFace\n#endif\n")
+                    TEXT("    );\n}\n"));
+            }
 #endif
         }
 
